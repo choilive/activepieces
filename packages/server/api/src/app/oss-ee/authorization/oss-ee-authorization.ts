@@ -1,7 +1,8 @@
 import { ActivepiecesError, ErrorCode, isNil } from '@activepieces/core-utils'
-import { PlatformRole, PlatformWithoutSensitiveData, PrincipalType, ProjectType } from '@activepieces/shared'
+import { ApEdition, PlatformRole, PlatformWithoutSensitiveData, PrincipalType, ProjectType } from '@activepieces/shared'
 import { FastifyReply, FastifyRequest } from 'fastify'
 import { getProjectIdFromRequest } from '../../core/security/v2/authz/authorization-middleware'
+import { system } from '../../helper/system/system'
 import { platformService } from '../../platform/platform.service'
 import { projectService } from '../../project/project-service'
 import { userService } from '../../user/user-service'
@@ -19,6 +20,17 @@ function platformMustHaveFeatureEnabled(isEnabled: (platform: PlatformWithoutSen
                 },
             })
         }
+    }
+}
+
+// Upstream Community has no plans, so its tests create platforms with every flag off; only licensed editions gate.
+function licensedPlatformMustHaveFeatureEnabled(isEnabled: (platform: PlatformWithoutSensitiveData) => boolean) {
+    const guard = platformMustHaveFeatureEnabled(isEnabled)
+    return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+        if (system.getEdition() === ApEdition.COMMUNITY) {
+            return
+        }
+        await guard(request, reply)
     }
 }
 
@@ -99,6 +111,7 @@ function notPlatformAdminError(): ActivepiecesError {
 
 export const ossEeAuthorization = {
     platformMustHaveFeatureEnabled,
+    licensedPlatformMustHaveFeatureEnabled,
     platformMustBeOwnedByCurrentUser,
     platformToEditMustBeOwnedByCurrentUser,
     projectMustBeTeamType,

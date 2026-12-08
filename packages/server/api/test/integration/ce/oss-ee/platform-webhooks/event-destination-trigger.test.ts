@@ -72,6 +72,8 @@ afterAll(async () => {
     await teardownTestEnvironment()
 })
 
+const ENTITLED_PLAN = { plan: { eventStreamingEnabled: true } }
+
 const originalJobQueue = jobQueueModule.jobQueue
 
 describe('Event Destination Trigger', () => {
@@ -99,7 +101,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should queue job for matching PLATFORM scope destination', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const destination = createMockEventDestination({
             platformId: ctx.platform.id,
             events: [ApplicationEventName.FLOW_CREATED],
@@ -126,7 +128,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should NOT queue job when event action does not match', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const destination = createMockEventDestination({
             platformId: ctx.platform.id,
             events: [ApplicationEventName.FLOW_CREATED],
@@ -142,8 +144,8 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should NOT trigger destinations from a different platform', async () => {
-        const ctx1 = await createTestContext(app)
-        const ctx2 = await createTestContext(app)
+        const ctx1 = await createTestContext(app, ENTITLED_PLAN)
+        const ctx2 = await createTestContext(app, ENTITLED_PLAN)
         const destination = createMockEventDestination({
             platformId: ctx1.platform.id,
             events: [ApplicationEventName.FLOW_CREATED],
@@ -159,7 +161,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should trigger all matching destinations', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const dest1 = createMockEventDestination({
             platformId: ctx.platform.id,
             events: [ApplicationEventName.FLOW_CREATED],
@@ -188,7 +190,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should match destination when events array has multiple entries', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const destination = createMockEventDestination({
             platformId: ctx.platform.id,
             events: [ApplicationEventName.FLOW_CREATED, ApplicationEventName.FLOW_DELETED],
@@ -215,7 +217,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should NOT dispatch FLOW_RUN_FINISHED to a destination whose URL is the same flow webhook (recursion guard)', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const flowId = apId()
         const webhookUrlPrefix = await domainHelper.getPublicApiUrl({
             path: 'v1/webhooks',
@@ -236,7 +238,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should still dispatch FLOW_RUN_FINISHED to a same-host destination that targets a different flow (internally, without an outbound job)', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const finishedFlowId = apId()
         const otherFlowId = apId()
         const webhookUrlPrefix = await domainHelper.getPublicApiUrl({
@@ -262,7 +264,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should skip self-targeting destination but keep dispatching to other destinations on the same FLOW_RUN_FINISHED event', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const flowId = apId()
         const webhookUrlPrefix = await domainHelper.getPublicApiUrl({
             path: 'v1/webhooks',
@@ -294,7 +296,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should drop both internal destinations when two flows are mutually wired (A↔B cycle), and still fire externals', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const flowAId = apId()
         const flowBId = apId()
         const webhookUrlPrefix = await domainHelper.getPublicApiUrl({
@@ -333,7 +335,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should not fire any destination when an A↔B cycle has no external destinations', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const flowAId = apId()
         const flowBId = apId()
         const webhookUrlPrefix = await domainHelper.getPublicApiUrl({
@@ -361,7 +363,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should dispatch FLOW_RUN_FINISHED to a PROJECT scope destination matching the project', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const destination = createMockEventDestination({
             platformId: ctx.platform.id,
             projectId: ctx.project.id,
@@ -385,7 +387,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should NOT dispatch to a PROJECT scope destination when projectId differs', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const otherCtx = await createTestContext(app, { platform: { id: ctx.platform.id } })
         const destination = createMockEventDestination({
             platformId: ctx.platform.id,
@@ -405,7 +407,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should NOT fan out non-FLOW_RUN_FINISHED events to PROJECT scope destinations', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const destination = createMockEventDestination({
             platformId: ctx.platform.id,
             projectId: ctx.project.id,
@@ -424,7 +426,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should ship the full event (action + data + envelope) as the queued payload', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const destination = createMockEventDestination({
             platformId: ctx.platform.id,
             events: [ApplicationEventName.FLOW_CREATED],
@@ -453,7 +455,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('regression: ensure that we have setup the event streaming listeners', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const workerDestination = createMockEventDestination({
             platformId: ctx.platform.id,
             events: [ApplicationEventName.FLOW_RUN_FINISHED],
@@ -510,7 +512,7 @@ describe('Event Destination Trigger', () => {
     })
 
     it('should NOT skip a same-host destination for non flow-run events (e.g. FLOW_CREATED)', async () => {
-        const ctx = await createTestContext(app)
+        const ctx = await createTestContext(app, ENTITLED_PLAN)
         const flowId = apId()
         const webhookUrlPrefix = await domainHelper.getPublicApiUrl({
             path: 'v1/webhooks',
@@ -536,7 +538,7 @@ describe('Event Destination Trigger', () => {
 
     describe('internal same-origin dispatch (GIT-1539)', () => {
         it('should dispatch internally to the handler flow instead of queueing an outbound HTTP job', async () => {
-            const ctx = await createTestContext(app)
+            const ctx = await createTestContext(app, ENTITLED_PLAN)
             const flowId = apId()
             const webhookUrlPrefix = await domainHelper.getPublicApiUrl({
                 path: 'v1/webhooks',
@@ -574,7 +576,7 @@ describe('Event Destination Trigger', () => {
         })
 
         it('should dispatch internally when the internal URL carries a path suffix (e.g. /sync)', async () => {
-            const ctx = await createTestContext(app)
+            const ctx = await createTestContext(app, ENTITLED_PLAN)
             const flowId = apId()
             const webhookUrlPrefix = await domainHelper.getPublicApiUrl({
                 path: 'v1/webhooks',
@@ -599,7 +601,7 @@ describe('Event Destination Trigger', () => {
         })
 
         it('should dispatch same-origin /draft and /test route URLs internally with their own version/execute semantics', async () => {
-            const ctx = await createTestContext(app)
+            const ctx = await createTestContext(app, ENTITLED_PLAN)
             const draftFlowId = apId()
             const testFlowId = apId()
             const webhookUrlPrefix = await domainHelper.getPublicApiUrl({
@@ -644,7 +646,7 @@ describe('Event Destination Trigger', () => {
         })
 
         it('should drop a self-targeting same-origin destination on its own flow-run event (cycle guard)', async () => {
-            const ctx = await createTestContext(app)
+            const ctx = await createTestContext(app, ENTITLED_PLAN)
             const flowId = apId()
             const webhookUrlPrefix = await domainHelper.getPublicApiUrl({
                 path: 'v1/webhooks',
@@ -666,7 +668,7 @@ describe('Event Destination Trigger', () => {
         })
 
         it('should forward the destination URL query params to the internal handler flow', async () => {
-            const ctx = await createTestContext(app)
+            const ctx = await createTestContext(app, ENTITLED_PLAN)
             const flowId = apId()
             const webhookUrlPrefix = await domainHelper.getPublicApiUrl({
                 path: 'v1/webhooks',
@@ -695,7 +697,7 @@ describe('Event Destination Trigger', () => {
         })
 
         it('should NOT bypass outbound delivery for a webhook-shaped path on a different origin', async () => {
-            const ctx = await createTestContext(app)
+            const ctx = await createTestContext(app, ENTITLED_PLAN)
             const destination = createMockEventDestination({
                 platformId: ctx.platform.id,
                 events: [ApplicationEventName.FLOW_CREATED],
@@ -721,7 +723,7 @@ describe('Event Destination Trigger', () => {
         })
 
         it('should NOT bypass outbound delivery for a same-origin URL outside the webhook path prefix', async () => {
-            const ctx = await createTestContext(app)
+            const ctx = await createTestContext(app, ENTITLED_PLAN)
             const webhookUrlPrefix = await domainHelper.getPublicApiUrl({
                 path: 'v1/webhooks',
             })
@@ -749,7 +751,7 @@ describe('Event Destination Trigger', () => {
         })
 
         it('should surface (not throw) when the internal handler flow rejects the event', async () => {
-            const ctx = await createTestContext(app)
+            const ctx = await createTestContext(app, ENTITLED_PLAN)
             const flowId = apId()
             const webhookUrlPrefix = await domainHelper.getPublicApiUrl({
                 path: 'v1/webhooks',
@@ -772,7 +774,7 @@ describe('Event Destination Trigger', () => {
         })
 
         it('test() should dispatch internally for an internal URL', async () => {
-            const ctx = await createTestContext(app)
+            const ctx = await createTestContext(app, ENTITLED_PLAN)
             const flowId = apId()
             const webhookUrlPrefix = await domainHelper.getPublicApiUrl({
                 path: 'v1/webhooks',

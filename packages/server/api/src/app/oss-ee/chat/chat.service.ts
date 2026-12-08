@@ -253,7 +253,8 @@ async function cancel({ id, platformId, userId }: OwnedParams): Promise<void> {
 async function send({ id, platformId, userId, request, log }: OwnedParams & { request: SendAgentMessageRequest, log: FastifyBaseLogger }): Promise<{ conversationId: string, runId: string }> {
     const conversation = await getOwnedOrThrow({ id, platformId, userId })
     await chatStore.consumeMessageQuota({ platformId, userId })
-    await assertChatProviderUsable({ platformId, projectId: conversation.projectId, log })
+    const providerProjectId = conversation.projectId ?? (await listAccessibleProjects({ platformId, userId, log }))[0]?.id
+    await assertChatProviderUsable({ platformId, projectId: providerProjectId, log })
     if (conversation.status === AgentConversationStatus.STREAMING && !isNil(conversation.activeRunId)) {
         await chatStore.requestCancel({ conversationId: id, runId: conversation.activeRunId })
     }

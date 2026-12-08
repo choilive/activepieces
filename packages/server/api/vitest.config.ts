@@ -1,5 +1,6 @@
 import path from 'path'
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
+import { forkExcludedTests } from './vitest.fork-excludes'
 
 // Change CWD to repo root for compatibility with piece-loader path resolution
 const repoRoot = path.resolve(__dirname, '../../..')
@@ -17,6 +18,7 @@ export default defineConfig({
     pool: 'forks',
     setupFiles: [path.resolve(__dirname, 'vitest.setup.ts')],
     include: [path.resolve(__dirname, 'test/**/*.test.ts')],
+    exclude: [...configDefaults.exclude, ...forkExcludedTests.map((p) => path.resolve(__dirname, p))],
   },
   resolve: {
     alias: {

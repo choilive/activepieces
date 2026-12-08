@@ -1,11 +1,35 @@
 import { ActivepiecesError, ErrorCode, isNil, PlatformId, PlatformUsageMetric, ProjectId } from '@activepieces/core-utils'
-import { FlowStatus } from '@activepieces/shared'
+import { FlowStatus, PlatformUsage, ProjectType } from '@activepieces/shared'
 import { databaseConnection } from '../../database/database-connection'
+import { projectRepo } from '../../project/project-service'
+import { userService } from '../../user/user-service'
+import { userInvitationsService } from '../../user-invitations/user-invitation.service'
 import { ossEePlanService } from '../platform/platform-plan.service'
 import { platformProjectsUsersService } from './platform-projects-users.service'
 import { projectPlanService } from './project-plan.service'
 
 export const activeFlowsLimits = {
+    async getUsage({ platformId, log }: { platformId: PlatformId, log: AssertParams['log'] }): Promise<PlatformUsage> {
+        const [activeFlows, teamProjects, users, invitedSeats] = await Promise.all([
+            countEnabledFlowsOnPlatform({ platformId }),
+            projectRepo().countBy({ platformId, type: ProjectType.TEAM }),
+            userService(log).countActiveByPlatformId({ platformId }),
+            userInvitationsService(log).countReservedSeats({ platformId }),
+        ])
+        return {
+            creditsUsed: 0,
+            creditsRemaining: null,
+            creditsNextResetAt: null,
+            appSumoAiCreditsUsed: null,
+            appSumoAiCreditsRemaining: null,
+            activeFlows,
+            teamProjects,
+            users,
+            activeUsers: users,
+            invitedSeats,
+        }
+    },
+
     async assertNotExceeded({ platformId, projectId, log }: AssertParams): Promise<void> {
         const platformPlan = await ossEePlanService.getOrCreateForPlatform({ platformId })
         if (!isNil(platformPlan.activeFlowsLimit)) {

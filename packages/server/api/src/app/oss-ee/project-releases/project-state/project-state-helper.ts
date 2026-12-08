@@ -1,4 +1,4 @@
-import { isNil } from '@activepieces/core-utils'
+import { ActivepiecesError, isNil } from '@activepieces/core-utils'
 import { FlowOperationType, FlowState, FlowStatus, FlowSyncError, FlowVersion, PopulatedFlow } from '@activepieces/shared'
 import { FastifyBaseLogger } from 'fastify'
 import { flowService } from '../../../flows/flow/flow.service'
@@ -58,10 +58,19 @@ const projectStateHelper = (log: FastifyBaseLogger) => ({
         }
         catch (error) {
             log.warn({ flow: { id: flow.id }, project: { id: projectId }, error }, 'Failed to republish flow after project state apply')
-            return { flowId: flow.id, message: error instanceof Error ? error.message : String(error) }
+            return { flowId: flow.id, message: describeError({ error }) }
         }
     },
 })
+
+function describeError({ error }: { error: unknown }): string {
+    if (error instanceof ActivepiecesError) {
+        const detail = error.error.params
+        const message = typeof detail === 'object' && detail !== null && 'message' in detail && typeof detail.message === 'string' ? detail.message : undefined
+        return isNil(message) ? error.message : `${message} (${error.error.code})`
+    }
+    return error instanceof Error ? error.message : String(error)
+}
 
 async function importVersion({ flowId, version, projectId, platformId, log }: ImportVersionParams): Promise<PopulatedFlow> {
     const migrated = await migrateFlowVersionTemplate({

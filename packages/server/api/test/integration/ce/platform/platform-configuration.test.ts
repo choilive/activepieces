@@ -155,7 +155,7 @@ describe('platform configuration', () => {
     })
 
     it('shows specific AI models to builders until an admin hides them, and lets any member read the switch', async () => {
-        const ctx = await createTestContext(app!, { plan: { aiProvidersEnabled: true } })
+        const ctx = await createTestContext(app!)
         const memberCtx = await createMemberContext(app!, ctx, {
             projectRole: DefaultProjectRole.EDITOR,
         })

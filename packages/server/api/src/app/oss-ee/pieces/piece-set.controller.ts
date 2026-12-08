@@ -12,6 +12,7 @@ import {
 import { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { StatusCodes } from 'http-status-codes'
 import { z } from 'zod'
+import { ProjectResourceType } from '../../core/security/authorization/common'
 import { securityAccess } from '../../core/security/authorization/fastify-security'
 import { ossEeAuthorization } from '../authorization/oss-ee-authorization'
 import { pieceSetService } from './piece-set.service'
@@ -24,6 +25,7 @@ export const pieceSetController: FastifyPluginAsyncZod = async (app) => {
             platformId: request.principal.platform.id,
             cursor: request.query.cursor,
             limit: request.query.limit,
+            name: request.query.name,
         })
     })
 
@@ -33,6 +35,13 @@ export const pieceSetController: FastifyPluginAsyncZod = async (app) => {
             request: request.body,
         })
         return reply.status(StatusCodes.CREATED).send(pieceSet)
+    })
+
+    app.get('/projects/:projectId', GetForProjectRequest, async (request) => {
+        return pieceSetService(request.log).getForProject({
+            projectId: request.params.projectId,
+            platformId: request.principal.platform.id,
+        })
     })
 
     app.get('/:id', GetRequest, async (request) => {
@@ -106,6 +115,18 @@ const CreateRequest = {
         security: [SERVICE_KEY_SECURITY_OPENAPI],
         body: CreatePieceSetRequestBody,
         response: { [StatusCodes.CREATED]: PieceSet },
+    },
+}
+
+const GetForProjectRequest = {
+    config: {
+        security: securityAccess.project([PrincipalType.USER, PrincipalType.SERVICE], undefined, { type: ProjectResourceType.PARAM }),
+    },
+    schema: {
+        tags: ['piece-sets'],
+        security: [SERVICE_KEY_SECURITY_OPENAPI],
+        params: z.object({ projectId: ApId }),
+        response: { [StatusCodes.OK]: PieceSet },
     },
 }
 

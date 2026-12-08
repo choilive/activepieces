@@ -1,8 +1,9 @@
 import { ActivepiecesError, apId, ErrorCode, isNil, PlatformId, ProjectRole, RoleType, SeekPage, spreadIfDefined } from '@activepieces/core-utils'
-import { DefaultProjectRole } from '@activepieces/shared'
+import { DefaultProjectRole, InvitationType } from '@activepieces/shared'
 import { FastifyBaseLogger } from 'fastify'
 import { IsNull } from 'typeorm'
 import { repoFactory } from '../../core/db/repo-factory'
+import { transaction } from '../../core/db/transaction'
 import { paginationHelper } from '../../helper/pagination/pagination-utils'
 import { projectMemberService } from '../project-members/project-members.service'
 import { ProjectRoleEntity } from './project-roles-rbac.entities'
@@ -80,11 +81,21 @@ const projectRoleService = (log: FastifyBaseLogger): ProjectRoleService => ({
     },
 
     async deleteByName({ name, platformId }) {
-        const role = await projectRoleRepo().findOneBy({ name, platformId })
+        const role = await projectRoleRepo().createQueryBuilder('projectRole')
+            .where('LOWER(projectRole.name) = LOWER(:name)', { name })
+            .andWhere('projectRole.platformId = :platformId', { platformId })
+            .getOne()
         if (isNil(role)) {
             throw entityNotFound({ id: name })
         }
-        await projectRoleRepo().delete({ id: role.id, platformId })
+        // A platform invite outlives its project role; the invitation FK would otherwise cascade-delete it.
+        await transaction(async (entityManager) => {
+            await entityManager.getRepository('user_invitation').update(
+                { type: InvitationType.PLATFORM, projectRoleId: role.id },
+                { projectId: null, projectRoleId: null },
+            )
+            await projectRoleRepo(entityManager).delete({ id: role.id, platformId })
+        })
         return role
     },
 })

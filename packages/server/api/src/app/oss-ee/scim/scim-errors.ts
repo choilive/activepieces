@@ -24,6 +24,10 @@ const scimErrors = {
         status: StatusCodes.NOT_FOUND,
         detail: `${resource} ${id} not found`,
     }),
+    forbidden: ({ detail }: { detail: string }): ScimRequestError => new ScimRequestError({
+        status: StatusCodes.FORBIDDEN,
+        detail,
+    }),
     conflict: ({ detail }: { detail: string }): ScimRequestError => new ScimRequestError({
         status: StatusCodes.CONFLICT,
         detail,

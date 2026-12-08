@@ -3,11 +3,13 @@ import {
     ListPlatformEventDestinationsRequestBody,
     PrincipalType,
     TestPlatformEventDestinationRequestBody,
+    TestPlatformEventDestinationResponse,
     UpdatePlatformEventDestinationRequestBody,
 } from '@activepieces/shared'
 import { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { securityAccess } from '../../core/security/authorization/fastify-security'
+import { eventDestinationTestRateLimit } from '../../core/security/rate-limit'
 import { eventDestinationService } from '../../event-destinations/event-destinations.service'
 
 const DEFAULT_LIST_LIMIT = 100
@@ -26,6 +28,26 @@ export const platformWebhooksController: FastifyPluginAsyncZod = async (app) => 
         })
     })
 
+    app.post('/test', TestRequest, async (request) => {
+        const { url, event, headers, format } = request.body
+        return eventDestinationService(request.log).test({
+            platformId: request.principal.platform.id,
+            projectId: undefined,
+            url,
+            event,
+            headers,
+            format,
+        })
+    })
+
+    app.post('/:id', UpdateRequest, async (request) => {
+        return eventDestinationService(request.log).update({
+            id: request.params.id,
+            platformId: request.principal.platform.id,
+            request: request.body,
+        })
+    })
+
     app.patch('/:id', UpdateRequest, async (request) => {
         return eventDestinationService(request.log).update({
             id: request.params.id,
@@ -41,14 +63,6 @@ export const platformWebhooksController: FastifyPluginAsyncZod = async (app) => 
         })
     })
 
-    app.post('/test', TestRequest, async (request) => {
-        const { url, event } = request.body
-        await eventDestinationService(request.log).test({
-            platformId: request.principal.platform.id,
-            url,
-            event,
-        })
-    })
 }
 
 const security = securityAccess.platformAdminOnly([PrincipalType.USER, PrincipalType.SERVICE])
@@ -88,9 +102,11 @@ const DeleteRequest = {
 }
 
 const TestRequest = {
-    config: { security },
+    config: { security, rateLimit: eventDestinationTestRateLimit },
     schema: {
         tags: ['event-destinations'],
         body: TestPlatformEventDestinationRequestBody,
+        response: { 200: TestPlatformEventDestinationResponse },
+        TestPlatformEventDestinationResponse,
     },
 }

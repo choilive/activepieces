@@ -1,13 +1,19 @@
 import { isNil } from '@activepieces/core-utils'
-import { PlatformWithoutFederatedAuth } from '@activepieces/shared'
+import { ApEdition, PlatformWithoutFederatedAuth } from '@activepieces/shared'
 import { FastifyBaseLogger } from 'fastify'
 import { defaultTheme, generateTheme } from '../../../flags/theme'
+import { system } from '../../../helper/system/system'
 import { platformService } from '../../../platform/platform.service'
+import { ossEePlanService } from '../../platform/platform-plan.service'
 
 // Community has one platform: when the caller does not know which one, use the oldest.
 async function getTheme({ platformId, log }: { platformId: string | null, log: FastifyBaseLogger }): Promise<ReturnType<typeof generateTheme>> {
     const platform = await findPlatform({ platformId, log })
     if (isNil(platform)) {
+        return defaultTheme
+    }
+    const plan = await ossEePlanService.getOrCreateForPlatform({ platformId: platform.id })
+    if (system.getEdition() !== ApEdition.CLOUD && !plan.customAppearanceEnabled) {
         return defaultTheme
     }
     return generateTheme({

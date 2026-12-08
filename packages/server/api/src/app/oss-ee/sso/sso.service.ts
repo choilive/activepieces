@@ -10,6 +10,7 @@ import { domainHelper } from '../../helper/domain-helper'
 import { system } from '../../helper/system/system'
 import { AppSystemProp } from '../../helper/system/system-props'
 import { platformRepo, platformService } from '../../platform/platform.service'
+import { ossEePlanService } from '../platform/platform-plan.service'
 import { samlAttributes } from './saml-attributes'
 import { samlClient } from './saml-client'
 
@@ -31,13 +32,20 @@ export const ssoService = (log: FastifyBaseLogger) => ({
 
     async findPlatformIdByVerifiedDomain({ domain }: { domain: string }): Promise<PlatformId | null> {
         const platform = await platformRepo().findOneBy({ ssoDomain: domain.trim().toLowerCase() })
-        return platform?.ssoDomainVerification?.status === SsoDomainVerificationStatus.VERIFIED ? platform.id : null
+        if (platform?.ssoDomainVerification?.status !== SsoDomainVerificationStatus.VERIFIED) {
+            return null
+        }
+        const plan = await ossEePlanService.getOrCreateForPlatform({ platformId: platform.id })
+        return plan.ssoEnabled ? platform.id : null
     },
 
     async setSsoDomain({ platformId, ssoDomain }: { platformId: PlatformId, ssoDomain: string | null }): Promise<SsoDomainState> {
         const normalized = ssoDomain?.trim().toLowerCase() ?? ''
         if (normalized.length === 0) {
-            await platformService(log).update({ id: platformId, ssoDomain: null, ssoDomainVerification: null })
+            const platform = await platformRepo().findOneOrFail({ where: { id: platformId }, select: { id: true, federatedAuthProviders: true } })
+            // SAML is routed by the verified domain, so removing the domain removes it too.
+            const dropSaml = !isNil(platform.federatedAuthProviders?.saml)
+            await platformService(log).update({ id: platformId, ssoDomain: null, ssoDomainVerification: null, ...(dropSaml ? { federatedAuthProviders: { saml: null } } : {}) })
             return { ssoDomain: null, ssoDomainVerification: null }
         }
         if (normalized.length > 253 || !normalized.includes('.') || !z.hostname().safeParse(normalized).success) {

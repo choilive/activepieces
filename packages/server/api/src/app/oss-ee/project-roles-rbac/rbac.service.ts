@@ -1,6 +1,7 @@
 import { ActivepiecesError, ErrorCode, isNil, Permission, ProjectRole } from '@activepieces/core-utils'
-import { FlowOperationType, Principal, PrincipalType, Project } from '@activepieces/shared'
+import { ApEdition, FlowOperationType, Principal, PrincipalType, Project } from '@activepieces/shared'
 import { FastifyBaseLogger } from 'fastify'
+import { system } from '../../helper/system/system'
 import { projectService } from '../../project/project-service'
 import { projectMemberService } from '../project-members/project-members.service'
 
@@ -86,6 +87,11 @@ function permissionForFlowOperation(operationType: FlowOperationType): Permissio
     }
 }
 
+// Community's MCP surface has never enforced project roles.
+function editionRequiresRbac(): boolean {
+    return system.getEdition() !== ApEdition.COMMUNITY
+}
+
 function authorizationError({ message }: { message: string }): ActivepiecesError {
     return new ActivepiecesError({
         code: ErrorCode.AUTHORIZATION,
@@ -93,7 +99,7 @@ function authorizationError({ message }: { message: string }): ActivepiecesError
     })
 }
 
-export { assertRoleHasPermission, assertUserHasPermissionToFlow, getPrincipalRoleOrThrow, rbacService }
+export { assertRoleHasPermission, editionRequiresRbac, assertUserHasPermissionToFlow, getPrincipalRoleOrThrow, rbacService }
 
 type AssertAccessParams = {
     principal: Principal

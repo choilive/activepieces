@@ -1,4 +1,4 @@
-import { ActivepiecesError, isNil, tryCatch } from '@activepieces/core-utils'
+import { ActivepiecesError, ErrorCode, isNil, tryCatch } from '@activepieces/core-utils'
 import { apVersionUtil, memoryLock, UNKNOWN_VERSION } from '@activepieces/server-utils'
 import {
     AppConnectionStatus,
@@ -12,6 +12,7 @@ import {
     PackageType,
     PieceInstallFailure,
     PieceScope,
+    PopulatedFlow,
     ProjectReplaceApplied,
     ProjectReplaceErrorKind,
     ProjectReplaceItemFailure,
@@ -219,7 +220,7 @@ async function applyState({ request, currentState, projectId, platformId, log }:
                 op: ProjectReplaceItemOp.CREATE,
                 fn: async () => {
                     const flow = await helper.createFlowInProject(operation.flowState, projectId)
-                    await helper.republishFlow({ flow, projectId, status: FlowStatus.ENABLED })
+                    await publishOrThrow({ helper, flow, projectId, status: operation.flowState.status })
                 },
             })
             if (ok) {
@@ -233,7 +234,7 @@ async function applyState({ request, currentState, projectId, platformId, log }:
                 op: ProjectReplaceItemOp.UPDATE,
                 fn: async () => {
                     const flow = await helper.updateFlowInProject(operation.flowState, operation.newFlowState, projectId)
-                    await helper.republishFlow({ flow, projectId, status: operation.flowState.status })
+                    await publishOrThrow({ helper, flow, projectId, status: operation.flowState.status })
                 },
             })
             if (ok) {
@@ -284,6 +285,19 @@ async function applyState({ request, currentState, projectId, platformId, log }:
         }
     }
     return { applied: counts, failed }
+}
+
+async function publishOrThrow({ helper, flow, projectId, status }: { helper: ReturnType<typeof projectStateHelper>, flow: PopulatedFlow, projectId: string, status: FlowStatus }): Promise<void> {
+    const displayName = flow.version.displayName
+    if (!flow.version.valid) {
+        const message = `Failed to publish flow "${displayName}": the flow is not valid`
+        throw new ActivepiecesError({ code: ErrorCode.FLOW_OPERATION_INVALID, params: { message } }, message)
+    }
+    const publishError = await helper.republishFlow({ flow, projectId, status })
+    if (!isNil(publishError)) {
+        const message = `Failed to publish flow "${displayName}": ${publishError.message}`
+        throw new ActivepiecesError({ code: ErrorCode.FLOW_OPERATION_INVALID, params: { message } }, message)
+    }
 }
 
 function diffFolders({ current, next }: { current: FolderState[], next: FolderState[] }): { creates: FolderState[], updates: FolderState[], deletes: FolderState[] } {

@@ -135,8 +135,8 @@ const agentService = (log: FastifyBaseLogger) => ({
         }
         const draft = request.draft ?? agent.draft
         const publishing = request.goLive !== false
-        if (publishing && !agentUtils.isPublishable(draft)) {
-            throw new ActivepiecesError({ code: ErrorCode.VALIDATION, params: { message: 'Add instructions before publishing' } })
+        if (publishing) {
+            await assertPublishable({ agent, draft, access, project })
         }
         const published = publishing ? draft : agent.published
         await agentRepo().update({ id, projectId: agent.projectId }, {
@@ -158,15 +158,31 @@ const agentService = (log: FastifyBaseLogger) => ({
         return updated
     },
 
+    async publish({ id, userId, platformId }: { id: string, userId: string, platformId: string }): Promise<Agent> {
+        const { agent, access, project } = await this.getVisibleOrThrow({ id, userId, platformId, permission: Permission.WRITE_AGENT })
+        await assertPublishable({ agent, draft: agent.draft, access, project })
+        await agentRepo().update({ id, projectId: agent.projectId }, { published: jsonColumn(agent.draft) })
+        const updated = await agentRepo().findOneByOrFail({ id, projectId: agent.projectId })
+        emitEvent({ action: ApplicationEventName.AGENT_UPDATED, agent: updated, userId, platformId, log })
+        emitEvent({ action: ApplicationEventName.AGENT_PUBLISHED, agent: updated, userId, platformId, log })
+        return updated
+    },
+
+    async unpublish({ id, userId, platformId }: { id: string, userId: string, platformId: string }): Promise<Agent> {
+        const { agent, access } = await this.getVisibleOrThrow({ id, userId, platformId, permission: Permission.WRITE_AGENT })
+        await assertNotUsedByPublishedFlow({ agent, permissions: access.permissions })
+        await agentRepo().update({ id, projectId: agent.projectId }, { published: null })
+        const updated = await agentRepo().findOneByOrFail({ id, projectId: agent.projectId })
+        emitEvent({ action: ApplicationEventName.AGENT_UNPUBLISHED, agent: updated, userId, platformId, log })
+        return updated
+    },
+
     async delete({ id, userId, platformId }: { id: string, userId: string, platformId: string }): Promise<void> {
         const { agent, access } = await this.getVisibleOrThrow({ id, userId, platformId, permission: Permission.WRITE_AGENT })
         if (!agentAccess.isOwnerOrAdmin({ agent, access })) {
             throw agentAccess.permissionDenied({ access, projectId: agent.projectId })
         }
-        const usage = await publishedFlowsUsingAgent({ projectId: agent.projectId, agentExternalId: agent.externalId, nameLimit: USAGE_NAME_LIMIT })
-        if (usage.total > 0) {
-            throw new ActivepiecesError({ code: ErrorCode.VALIDATION, params: { message: 'A published flow still uses this agent' } })
-        }
+        await assertNotUsedByPublishedFlow({ agent, permissions: access.permissions })
         await agentRepo().delete({ id, projectId: agent.projectId })
         emitEvent({ action: ApplicationEventName.AGENT_DELETED, agent, userId, platformId, log })
     },
@@ -201,10 +217,7 @@ const agentService = (log: FastifyBaseLogger) => ({
         if (!targetAccess.permissions.includes(Permission.WRITE_AGENT)) {
             throw new ActivepiecesError({ code: ErrorCode.VALIDATION, params: { message: 'You cannot create agents in the target project' } })
         }
-        const usage = await publishedFlowsUsingAgent({ projectId: agent.projectId, agentExternalId: agent.externalId, nameLimit: USAGE_NAME_LIMIT })
-        if (usage.total > 0) {
-            throw new ActivepiecesError({ code: ErrorCode.VALIDATION, params: { message: 'A published flow still uses this agent' } })
-        }
+        await assertNotUsedByPublishedFlow({ agent, permissions: access.permissions })
         if (target.id === agent.projectId) {
             return agent
         }
@@ -235,6 +248,32 @@ async function assertVisible({ agent, userId, platformId, permission, log }: { a
         throw agentAccess.agentNotFound({ id: agent.id })
     }
     return { agent, access, project }
+}
+
+async function assertPublishable({ agent, draft, access, project }: { agent: Agent, draft: AgentConfig, access: AgentAccess, project: Project }): Promise<void> {
+    if (!agentUtils.isPublishable(draft)) {
+        throw new ActivepiecesError({ code: ErrorCode.VALIDATION, params: { message: 'Add instructions before publishing' } })
+    }
+    if (!isNil(draft.providerConfigId) && isNil(draft.provider)) {
+        throw new ActivepiecesError({ code: ErrorCode.VALIDATION, params: { message: 'This agent pins an AI key without naming its provider, so no run could resolve it' } })
+    }
+    if (project.sensitive && !access.permissions.includes(Permission.PUBLISH_SENSITIVE_FLOW_ACCESS)) {
+        const usage = await publishedFlowsUsingAgent({ projectId: agent.projectId, agentExternalId: agent.externalId, nameLimit: 1 })
+        if (usage.total > 0) {
+            throw new ActivepiecesError({ code: ErrorCode.VALIDATION, params: { message: 'A published flow runs this agent in a sensitive project, so publishing it needs approval from someone who can publish sensitive flows' } })
+        }
+    }
+}
+
+async function assertNotUsedByPublishedFlow({ agent, permissions }: { agent: Agent, permissions: string[] }): Promise<void> {
+    const usage = await publishedFlowsUsingAgent({ projectId: agent.projectId, agentExternalId: agent.externalId, nameLimit: USAGE_NAME_LIMIT })
+    if (usage.total === 0) {
+        return
+    }
+    const message = permissions.includes(Permission.READ_FLOW)
+        ? `A published flow still uses this agent: ${usage.names.join(', ')}${usage.total > usage.names.length ? ` and ${usage.total - usage.names.length} more` : ''}`
+        : `A published flow still uses this agent (${usage.total} ${usage.total === 1 ? 'flow' : 'flows'})`
+    throw new ActivepiecesError({ code: ErrorCode.VALIDATION, params: { message } })
 }
 
 async function getProjectInPlatformOrThrow({ projectId, platformId, log }: { projectId: string, platformId: string, log: FastifyBaseLogger }): Promise<Project> {
@@ -357,7 +396,7 @@ function emitEvent({ action, agent, userId, platformId, log }: { action: AgentEv
 
 export { agentService }
 
-type AgentEventAction = ApplicationEventName.AGENT_CREATED | ApplicationEventName.AGENT_UPDATED | ApplicationEventName.AGENT_DELETED | ApplicationEventName.AGENT_PUBLISHED
+type AgentEventAction = ApplicationEventName.AGENT_CREATED | ApplicationEventName.AGENT_UPDATED | ApplicationEventName.AGENT_DELETED | ApplicationEventName.AGENT_PUBLISHED | ApplicationEventName.AGENT_UNPUBLISHED
 
 type GetVisibleParams = {
     id: string

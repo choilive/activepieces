@@ -18,6 +18,7 @@ import { FastifyBaseLogger } from 'fastify'
 import { z } from 'zod'
 import { userIdentityService } from '../../authentication/user-identity/user-identity-service'
 import { domainHelper } from '../../helper/domain-helper'
+import { platformService } from '../../platform/platform.service'
 import { UserSchema } from '../../user/user-entity'
 import { userRepo, userService } from '../../user/user-service'
 import { ossEeEmailService } from '../helper/email/email-service'
@@ -129,6 +130,9 @@ export const scimUserService = (log: FastifyBaseLogger): ScimUserService => ({
 
     async deactivate({ platformId, id }: { platformId: PlatformId, id: string }): Promise<void> {
         await findOrThrow({ platformId, id })
+        if (await isPlatformOwner({ log, platformId, id })) {
+            throw scimErrors.forbidden({ detail: 'The platform owner cannot be deprovisioned' })
+        }
         await userService(log).update({ id, platformId, status: UserStatus.INACTIVE })
     },
 })
@@ -180,11 +184,12 @@ async function applyChanges({ log, platformId, id, changes }: { log: FastifyBase
     if (!isNil(changes.externalId) && changes.externalId !== user.externalId) {
         await assertExternalIdIsFree({ platformId, externalId: changes.externalId })
     }
+    const ownerIsProtected = await isPlatformOwner({ log, platformId, id })
     await userService(log).update({
         id,
         platformId,
-        status: isNil(changes.active) ? undefined : changes.active ? UserStatus.ACTIVE : UserStatus.INACTIVE,
-        platformRole: changes.platformRole,
+        status: isNil(changes.active) || ownerIsProtected ? undefined : changes.active ? UserStatus.ACTIVE : UserStatus.INACTIVE,
+        platformRole: ownerIsProtected ? undefined : changes.platformRole,
         externalId: changes.externalId,
     })
     if (!isNil(changes.firstName) || !isNil(changes.lastName)) {
@@ -193,6 +198,11 @@ async function applyChanges({ log, platformId, id, changes }: { log: FastifyBase
             ...(isNil(changes.lastName) ? {} : { lastName: changes.lastName }),
         })
     }
+}
+
+async function isPlatformOwner({ log, platformId, id }: { log: FastifyBaseLogger, platformId: PlatformId, id: string }): Promise<boolean> {
+    const platform = await platformService(log).getOneOrThrow(platformId)
+    return platform.ownerId === id
 }
 
 async function findOrThrow({ platformId, id }: { platformId: PlatformId, id: string }): Promise<UserSchema> {

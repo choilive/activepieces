@@ -35,8 +35,8 @@ export const auditLogsService = {
         if (!isNil(request.projectId) && request.projectId.length > 0) {
             queryBuilder.andWhere('audit_event."projectId" IN (:...projectIds)', { projectIds: request.projectId })
         }
-        if (!isNil(request.userId)) {
-            queryBuilder.andWhere('audit_event."userId" = :userId', { userId: request.userId })
+        if (!isNil(request.userId) && request.userId.length > 0) {
+            queryBuilder.andWhere('audit_event."userId" IN (:...userIds)', { userIds: request.userId })
         }
         if (!isNil(request.createdAfter)) {
             queryBuilder.andWhere('audit_event.created >= :createdAfter', { createdAfter: request.createdAfter })

@@ -1,4 +1,4 @@
-import { Permission, ProjectRole, SeekPage } from '@activepieces/core-utils'
+import { ActivepiecesError, ErrorCode, Permission, ProjectRole, SeekPage } from '@activepieces/core-utils'
 import { GetCurrentProjectMemberRoleQuery, ListProjectMembersRequestQuery, PrincipalType, ProjectMember, ProjectMemberWithUser, SERVICE_KEY_SECURITY_OPENAPI, UpdateProjectMemberRoleRequestBody } from '@activepieces/shared'
 import { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { StatusCodes } from 'http-status-codes'
@@ -21,6 +21,7 @@ const projectMemberController: FastifyPluginAsyncZod = async (app) => {
             projectRoleId: request.query.projectRoleId,
             cursorRequest: request.query.cursor ?? null,
             limit: request.query.limit ?? 10,
+            includeLastProjectFlag: request.principal.type === PrincipalType.USER,
         })
     })
 
@@ -47,6 +48,15 @@ const projectMemberController: FastifyPluginAsyncZod = async (app) => {
 
     app.delete('/:id', DeleteProjectMemberRequestParams, async (request, reply) => {
         const member = await projectMemberService(request.log).getOneOrThrow({ id: request.params.id })
+        if (request.principal.type === PrincipalType.USER) {
+            const lastProject = await projectMemberService(request.log).findUsersWithoutOtherProject({
+                platformId: request.principal.platform.id,
+                members: [{ userId: member.userId, projectId: member.projectId }],
+            })
+            if (lastProject.size > 0) {
+                throw new ActivepiecesError({ code: ErrorCode.LAST_PROJECT, params: {} })
+            }
+        }
         await projectMemberService(request.log).delete({ id: member.id, projectId: member.projectId })
         return reply.status(StatusCodes.NO_CONTENT).send()
     })

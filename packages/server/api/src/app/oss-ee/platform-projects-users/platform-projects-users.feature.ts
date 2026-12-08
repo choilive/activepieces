@@ -1,5 +1,7 @@
+import { ApEdition } from '@activepieces/shared'
 import { repoFactory } from '../../core/db/repo-factory'
 import { activeFlowsLimitHooks } from '../../flows/flow/active-flows-limit-hooks'
+import { system } from '../../helper/system/system'
 import { SystemJobName } from '../../helper/system-jobs/common'
 import { systemJobHandlers } from '../../helper/system-jobs/job-handlers'
 import { platformPlanHooks } from '../../platform/platform-plan-hooks'
@@ -33,13 +35,14 @@ export const platformProjectsUsersFeature: OssEeFeature = {
             deletePersonalProjectForUser: (params) => platformProjectsUsersService(log).deletePersonalProjectForUser(params),
             markForDeletion: (params) => platformProjectsUsersService(log).markForDeletion(params),
         }))
-        platformPlanHooks.set(() => ({
+        platformPlanHooks.set((log) => ({
             getOrCreateForPlatform: (platformId) => ossEePlanService.getOrCreateForPlatform({ platformId }),
             update: async ({ platformId, ...plan }) => {
                 await ossEePlanService.getOrCreateForPlatform({ platformId })
                 await platformPlanRepo().update({ platformId }, plan)
             },
-            getUsage: async () => undefined,
+            // Community has no usage panel (no billing); licensed editions get the counts.
+            getUsage: async (platformId) => system.getEdition() === ApEdition.COMMUNITY ? undefined : activeFlowsLimits.getUsage({ platformId, log }),
             isCloudNonEnterprisePlan: async () => false,
             deleteStripeCustomer: async () => undefined,
         }))

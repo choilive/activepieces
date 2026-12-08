@@ -245,6 +245,14 @@ describe('Project Member API', () => {
                 projectRoleId: projectRole.id,
             })
             await db.save('project_member', mockProjectMember)
+            const otherProject = createMockProject({ platformId: ctx.platform.id, ownerId: ctx.user.id })
+            await db.save('project', otherProject)
+            await db.save('project_member', createMockProjectMember({
+                platformId: ctx.platform.id,
+                projectId: otherProject.id,
+                userId: mockMember.id,
+                projectRoleId: projectRole.id,
+            }))
 
             const response = await ctx.delete(`/v1/project-members/${mockProjectMember.id}`)
             expect(response?.statusCode).toBe(StatusCodes.NO_CONTENT)

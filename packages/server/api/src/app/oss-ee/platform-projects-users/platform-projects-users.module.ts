@@ -1,4 +1,4 @@
-import { ActivepiecesError, ApId, ErrorCode, Permission, SeekPage } from '@activepieces/core-utils'
+import { ApId, Permission, SeekPage } from '@activepieces/core-utils'
 import {
     AP_MAXIMUM_PROFILE_PICTURE_SIZE,
     CreatePlatformProjectRequest,
@@ -8,7 +8,6 @@ import {
     PrincipalType,
     PROFILE_PICTURE_ALLOWED_TYPES,
     Project,
-    ProjectType,
     ProjectWithLimits,
     ProjectWithLimitsWithPlatform,
     SERVICE_KEY_SECURITY_OPENAPI,
@@ -25,7 +24,7 @@ import { ProjectResourceType } from '../../core/security/authorization/common'
 import { securityAccess } from '../../core/security/authorization/fastify-security'
 import { fileService } from '../../file/file.service'
 import { attachMultipartFieldsToBody } from '../../helper/multipart-body'
-import { projectRepo, projectService } from '../../project/project-service'
+import { projectService } from '../../project/project-service'
 import { userService } from '../../user/user-service'
 import { platformProjectsUsersService } from './platform-projects-users.service'
 
@@ -78,14 +77,7 @@ const projectController: FastifyPluginAsyncZod = async (app) => {
 
     app.delete('/:id', DeleteProjectRequest, async (request, reply) => {
         const platformId = request.principal.platform.id
-        const project = await projectRepo().findOneBy({ id: request.params.id, platformId })
-        if (project?.type === ProjectType.PERSONAL) {
-            throw new ActivepiecesError({
-                code: ErrorCode.VALIDATION,
-                params: { message: 'Personal projects cannot be deleted' },
-            })
-        }
-        await platformProjectsUsersService(request.log).markForDeletion({ id: request.params.id, platformId })
+        await platformProjectsUsersService(request.log).markForDeletion({ id: request.params.id, platformId, refuseDefault: request.principal.type === PrincipalType.USER })
         return reply.status(StatusCodes.NO_CONTENT).send()
     })
 }

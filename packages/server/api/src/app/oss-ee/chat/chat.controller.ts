@@ -12,7 +12,7 @@ import { agentEntity } from '../agents/agents.entities'
 import { chatMemory } from './chat-memory'
 import { chatPersonalization } from './chat-personalization'
 import { chatStore } from './chat-store'
-import { listConversationConnections } from './chat-tools'
+import { listConversationConnections, listPinnedConnection } from './chat-tools'
 import { chatService } from './chat.service'
 
 const DEFAULT_LIST_LIMIT = 20
@@ -71,12 +71,13 @@ export const chatController: FastifyPluginAsyncZod = async (app) => {
     app.get('/conversations/:id/connections', ConnectionsRequest, async (request) => {
         const scope = scopeOf(request.principal)
         const conversation = await chatService.getOwnedOrThrow({ id: request.params.id, ...scope })
-        const connections = await listConversationConnections({ ...scope, conversationId: request.params.id, pieceName: request.query.pieceName, log: request.log })
-        const pinned = await pinnedConnectionExternalId({ conversation, pieceName: request.query.pieceName })
-        if (isNil(pinned)) {
+        const pin = await agentPin({ conversation, pieceName: request.query.pieceName })
+        if (isNil(pin)) {
+            const connections = await listConversationConnections({ ...scope, conversationId: request.params.id, pieceName: request.query.pieceName, log: request.log })
             return { connections, reconnectOnly: false }
         }
-        return { connections: connections.filter((connection) => connection.externalId === pinned), reconnectOnly: true }
+        const connections = await listPinnedConnection({ platformId: scope.platformId, ...pin, pieceName: request.query.pieceName, log: request.log })
+        return { connections, reconnectOnly: true }
     })
 
     app.get('/conversations/:id/pending-gate', ConversationIdRequest, async (request) => {
@@ -162,8 +163,8 @@ async function resolveConversationTarget({ platformId, userId, agentId, builder,
     return { source: builder === true ? AgentRunSource.AGENT_BUILDER : AgentRunSource.AGENT, agentId: agent.id, projectId: agent.projectId }
 }
 
-async function pinnedConnectionExternalId({ conversation, pieceName }: { conversation: AgentConversation, pieceName: string }): Promise<string | null> {
-    if (isNil(conversation.agentId)) {
+async function agentPin({ conversation, pieceName }: { conversation: AgentConversation, pieceName: string }): Promise<{ projectId: string, externalId: string } | null> {
+    if (isNil(conversation.agentId) || conversation.source === AgentRunSource.AGENT_BUILDER) {
         return null
     }
     const agent = await agentRepo().findOneBy({ id: conversation.agentId })
@@ -171,7 +172,7 @@ async function pinnedConnectionExternalId({ conversation, pieceName }: { convers
     const pin = agent?.draft.tools.flatMap((tool) => tool.type === AgentToolType.PIECE && tool.pieceMetadata.pieceName === normalized
         ? [connectionTemplate.unwrapExternalId(tool.pieceMetadata.predefinedInput?.auth)]
         : []).find((externalId) => !isNil(externalId))
-    return pin ?? null
+    return isNil(agent) || isNil(pin) ? null : { projectId: agent.projectId, externalId: pin }
 }
 
 function scopeOf(principal: { type: PrincipalType, id: string, platform: { id: string } }): { platformId: string, userId: string } {

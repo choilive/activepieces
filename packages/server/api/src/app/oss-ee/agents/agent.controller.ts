@@ -26,6 +26,14 @@ export const agentController: FastifyPluginAsyncZod = async (app) => {
         return agentService(request.log).update({ id: request.params.id, ...scopeOf(request.principal), request: request.body })
     })
 
+    app.post('/:id/publish', PublishAgentRoute, async (request): Promise<Agent> => {
+        return agentService(request.log).publish({ id: request.params.id, ...scopeOf(request.principal) })
+    })
+
+    app.post('/:id/unpublish', PublishAgentRoute, async (request): Promise<Agent> => {
+        return agentService(request.log).unpublish({ id: request.params.id, ...scopeOf(request.principal) })
+    })
+
     app.delete('/:id', DeleteAgentRoute, async (request, reply) => {
         await agentService(request.log).delete({ id: request.params.id, ...scopeOf(request.principal) })
         return reply.status(StatusCodes.NO_CONTENT).send()
@@ -71,6 +79,11 @@ const GetAgentRoute = {
 const UpdateAgentRoute = {
     config: { security: agentRouteSecurity({ permission: Permission.WRITE_AGENT }) },
     schema: { params: IdParams, body: UpdateAgentRequest },
+}
+
+const PublishAgentRoute = {
+    config: { security: agentRouteSecurity({ permission: Permission.WRITE_AGENT }) },
+    schema: { params: IdParams },
 }
 
 const DeleteAgentRoute = {

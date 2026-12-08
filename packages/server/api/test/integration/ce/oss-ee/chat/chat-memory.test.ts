@@ -85,6 +85,7 @@ describe('user memory routes', () => {
 
     it('lets exactly one caller claim the import nudge', async () => {
         const ctx = await chatContext()
+        await ctx.post('/v1/agents/conversations', {})
         const before = await ctx.get(`${MEMORY_URL}/import-nudge`)
         expect(before.json()).toEqual({ eligible: true })
 

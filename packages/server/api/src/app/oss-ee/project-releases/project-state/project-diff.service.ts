@@ -6,6 +6,7 @@ import {
     DiffState,
     FlowProjectOperationType,
     FlowState,
+    flowStructureUtil,
     ProjectOperation,
     ProjectState,
     TableOperation,
@@ -13,7 +14,7 @@ import {
     TableState,
 } from '@activepieces/shared'
 
-const VOLATILE_STEP_KEYS = new Set(['lastUpdatedDate', 'valid'])
+const VOLATILE_STEP_KEYS = new Set(['lastUpdatedDate', 'valid', 'sampleData'])
 
 async function diff({ currentState, newState }: DiffParams): Promise<DiffState> {
     return {
@@ -50,12 +51,36 @@ function diffFlows({ current, next }: { current: FlowState[], next: FlowState[] 
         .map((flowState) => ({ type: FlowProjectOperationType.CREATE_FLOW, flowState }))
     const updates: ProjectOperation[] = next.flatMap((newFlowState): ProjectOperation[] => {
         const flowState = currentByExternalId.get(newFlowState.externalId)
-        if (flowState === undefined || flowsAreEqual({ a: flowState, b: newFlowState })) {
+        if (flowState === undefined) {
             return []
         }
-        return [{ type: FlowProjectOperationType.UPDATE_FLOW, flowState, newFlowState }]
+        const normalizedNew = keepDestinationAuth({ destination: flowState, incoming: newFlowState })
+        if (flowsAreEqual({ a: flowState, b: normalizedNew })) {
+            return []
+        }
+        return [{ type: FlowProjectOperationType.UPDATE_FLOW, flowState, newFlowState: normalizedNew }]
     })
     return [...deletes, ...creates, ...updates]
+}
+
+function keepDestinationAuth({ destination, incoming }: { destination: FlowState, incoming: FlowState }): FlowState {
+    const destinationSteps = new Map(flowStructureUtil.getAllSteps(destination.version.trigger).map((step) => [step.name, step]))
+    const version = flowStructureUtil.transferFlow(incoming.version, (step) => {
+        const previous = destinationSteps.get(step.name)
+        if (isNil(previous) || !('pieceName' in step.settings) || !('pieceName' in previous.settings) || step.settings.pieceName !== previous.settings.pieceName) {
+            return step
+        }
+        const inheritedAuth = previous.settings.input['auth']
+        if (isBlank(step.settings.input['auth']) && !isBlank(inheritedAuth)) {
+            step.settings.input = { ...step.settings.input, auth: inheritedAuth }
+        }
+        return step
+    })
+    return { ...incoming, version }
+}
+
+function isBlank(value: unknown): boolean {
+    return value === undefined || value === null || value === ''
 }
 
 function diffTables({ current, next }: { current: TableState[], next: TableState[] | undefined }): TableOperation[] {

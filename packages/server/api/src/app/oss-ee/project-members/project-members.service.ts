@@ -1,8 +1,8 @@
 import { ActivepiecesError, apId, Cursor, ErrorCode, isNil, Permission, PlatformId, ProjectId, ProjectRole, RoleType, SeekPage, spreadIfDefined, UserId } from '@activepieces/core-utils'
-import { DefaultProjectRole, PlatformRole, ProjectMember, ProjectMemberWithUser } from '@activepieces/shared'
+import { DefaultProjectRole, PlatformRole, ProjectMember, ProjectMemberWithUser, ProjectType, UserStatus } from '@activepieces/shared'
 import dayjs from 'dayjs'
 import { FastifyBaseLogger } from 'fastify'
-import { IsNull, Repository } from 'typeorm'
+import { In, IsNull, Repository } from 'typeorm'
 import { repoFactory } from '../../core/db/repo-factory'
 import { databaseConnection } from '../../database/database-connection'
 import { buildPaginator } from '../../helper/pagination/build-paginator'
@@ -19,7 +19,7 @@ function projectRoleRepo(): Repository<ProjectRole> {
 }
 
 const projectMemberService = (_log: FastifyBaseLogger): ProjectMemberService => ({
-    async list({ platformId, projectId, projectRoleId, cursorRequest, limit }: ListParams): Promise<SeekPage<ProjectMemberWithUser>> {
+    async list({ platformId, projectId, projectRoleId, cursorRequest, limit, includeLastProjectFlag }: ListParams): Promise<SeekPage<ProjectMemberWithUser>> {
         const decodedCursor = paginationHelper.decodeCursor(cursorRequest)
         const paginator = buildPaginator({
             entity: ProjectMemberEntity,
@@ -41,7 +41,50 @@ const projectMemberService = (_log: FastifyBaseLogger): ProjectMemberService => 
                 ...spreadIfDefined('projectRoleId', projectRoleId),
             })
         const { data, cursor } = await paginator.paginate(queryBuilder)
-        return paginationHelper.createPage<ProjectMemberWithUser>(data.flatMap(toMemberWithUser), cursor)
+        const members = data.flatMap(toMemberWithUser)
+        if (!includeLastProjectFlag) {
+            return paginationHelper.createPage<ProjectMemberWithUser>(members, cursor)
+        }
+        const withoutOtherProject = await this.findUsersWithoutOtherProject({
+            platformId,
+            members: members.map((member) => ({ userId: member.userId, projectId: member.projectId })),
+        })
+        const flagged = members.map((member) => ({ ...member, isLastProject: withoutOtherProject.has(`${member.userId}:${member.projectId}`) }))
+        return paginationHelper.createPage<ProjectMemberWithUser>(flagged, cursor)
+    },
+
+    async findUsersWithoutOtherProject({ platformId, members }: { platformId: PlatformId, members: MemberRef[] }): Promise<Set<string>> {
+        if (members.length === 0) {
+            return new Set()
+        }
+        const userIds = [...new Set(members.map((member) => member.userId))]
+        const users = await userRepo().findBy({ id: In(userIds), platformId })
+        const restricted = new Set(users
+            .filter((user) => user.platformRole === PlatformRole.MEMBER && user.status !== UserStatus.INACTIVE)
+            .map((user) => user.id))
+        const candidates = members.filter((member) => restricted.has(member.userId))
+        if (candidates.length === 0) {
+            return new Set()
+        }
+        const candidateIds = [...restricted]
+        const memberships = await projectMemberRepo().createQueryBuilder('project_member')
+            .innerJoin('project_member.project', 'project')
+            .where('project_member.userId IN (:...candidateIds)', { candidateIds })
+            .andWhere('project_member.platformId = :platformId', { platformId })
+            .andWhere('project.deleted IS NULL')
+            .select(['project_member.userId', 'project_member.projectId'])
+            .getMany()
+        const personal = await projectRepo().find({
+            where: { platformId, type: ProjectType.PERSONAL, ownerId: In(candidateIds), deleted: IsNull() },
+            select: { id: true, ownerId: true },
+        })
+        const visible = [
+            ...memberships.map((membership) => ({ userId: membership.userId, projectId: membership.projectId })),
+            ...personal.map((project) => ({ userId: project.ownerId, projectId: project.id })),
+        ]
+        return new Set(candidates
+            .filter((candidate) => !visible.some((entry) => entry.userId === candidate.userId && entry.projectId !== candidate.projectId))
+            .map((candidate) => `${candidate.userId}:${candidate.projectId}`))
     },
 
     async countByRole({ platformId, projectRoleId }: { platformId: PlatformId, projectRoleId: string }): Promise<number> {
@@ -70,10 +113,12 @@ const projectMemberService = (_log: FastifyBaseLogger): ProjectMemberService => 
             return null
         }
         const user = await userRepo().findOneBy({ id: userId })
-        if (isNil(user) || user.platformId !== project.platformId) {
+        if (isNil(user)) {
             return null
         }
-        if (user.platformRole === PlatformRole.ADMIN || project.ownerId === userId) {
+        // A membership row grants its role even across platforms; platform roles and ownership only count on the project's own platform.
+        const samePlatform = user.platformId === project.platformId
+        if (samePlatform && (user.platformRole === PlatformRole.ADMIN || project.ownerId === userId)) {
             return getDefaultRole({ name: DefaultProjectRole.ADMIN })
         }
         const membership = await projectMemberRepo().findOne({
@@ -83,10 +128,20 @@ const projectMemberService = (_log: FastifyBaseLogger): ProjectMemberService => 
         if (!isNil(membership?.projectRole)) {
             return membership.projectRole
         }
-        if (user.platformRole === PlatformRole.OPERATOR) {
+        if (samePlatform && user.platformRole === PlatformRole.OPERATOR) {
             return getDefaultRole({ name: DefaultProjectRole.EDITOR })
         }
         return null
+    },
+
+    async listProjectIdsWithPermission({ userId, platformId, permission }: { userId: UserId, platformId: PlatformId, permission: Permission }): Promise<ProjectId[]> {
+        const members = await projectMemberRepo().createQueryBuilder('project_member')
+            .innerJoin('project_member.projectRole', 'projectRole')
+            .where({ userId, platformId })
+            .andWhere(':permission = ANY(projectRole.permissions)', { permission })
+            .select(['project_member.projectId'])
+            .getMany()
+        return members.map((member) => member.projectId)
     },
 
     async hasPermissionOnAnyProject({ userId, platformId, permission }: { userId: UserId, platformId: PlatformId, permission: Permission }): Promise<boolean> {
@@ -201,15 +256,20 @@ type ListParams = {
     projectRoleId?: string
     cursorRequest: Cursor | null
     limit: number
+    includeLastProjectFlag?: boolean
 }
+
+type MemberRef = { userId: UserId, projectId: ProjectId }
 
 type ProjectMemberService = {
     list: (params: ListParams) => Promise<SeekPage<ProjectMemberWithUser>>
+    findUsersWithoutOtherProject: (params: { platformId: PlatformId, members: MemberRef[] }) => Promise<Set<string>>
     countByRole: (params: { platformId: PlatformId, projectRoleId: string }) => Promise<number>
     getIdsOfProjects: (params: { userId: UserId, platformId: PlatformId }) => Promise<ProjectId[]>
     getOneOrThrow: (params: { id: string }) => Promise<ProjectMember>
     getRole: (params: { projectId: ProjectId, userId: UserId }) => Promise<ProjectRole | null>
     hasPermissionOnAnyProject: (params: { userId: UserId, platformId: PlatformId, permission: Permission }) => Promise<boolean>
+    listProjectIdsWithPermission: (params: { userId: UserId, platformId: PlatformId, permission: Permission }) => Promise<ProjectId[]>
     upsert: (params: { projectId: ProjectId, userId: UserId, projectRoleName: string }) => Promise<ProjectMember>
     update: (params: { id: string, projectId: ProjectId, platformId: PlatformId, projectRoleName: string }) => Promise<ProjectMember>
     delete: (params: { id: string, projectId: ProjectId }) => Promise<void>

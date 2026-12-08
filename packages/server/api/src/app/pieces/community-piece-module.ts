@@ -4,6 +4,7 @@ import { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { StatusCodes } from 'http-status-codes'
 import { securityAccess } from '../core/security/authorization/fastify-security'
 import { attachMultipartFieldsToBody } from '../helper/multipart-body'
+import { ossEeAuthorization } from '../oss-ee/authorization/oss-ee-authorization'
 import { pieceInstallService } from './piece-install-service'
 
 export const communityPiecesModule: FastifyPluginAsyncZod = async (app) => {
@@ -18,6 +19,7 @@ const communityPiecesController: FastifyPluginAsyncZod = async (app) => {
                 security: securityAccess.platformAdminOnly([PrincipalType.USER, PrincipalType.SERVICE]),
             },
             preValidation: attachMultipartFieldsToBody,
+            preHandler: ossEeAuthorization.licensedPlatformMustHaveFeatureEnabled((platform) => platform.plan.customPiecesEnabled),
             schema: {
                 body: AddPieceRequestBody,
             },

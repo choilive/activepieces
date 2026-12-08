@@ -1,3 +1,4 @@
+import { ErrorCode } from '@activepieces/core-utils'
 import { PrincipalType, ProjectType } from '@activepieces/shared'
 import { faker } from '@faker-js/faker'
 import { FastifyInstance } from 'fastify'
@@ -45,7 +46,7 @@ describe('Project API (CE)', () => {
             expect(responseBody.platformId).toBe(mockPlatform.id)
         })
 
-        it('should create a second team project, since the clean-room fork has no team-project limit', async () => {
+        it('should fail to create a second team project', async () => {
             const { mockOwner, mockPlatform } = await mockAndSaveBasicSetup({
                 plan: { billedTeamProjectsLimit: 1 },
             })
@@ -63,7 +64,9 @@ describe('Project API (CE)', () => {
                 headers: { authorization: `Bearer ${testToken}` },
             })
 
-            expect(response?.statusCode).toBe(StatusCodes.CREATED)
+            expect(response?.statusCode).toBe(StatusCodes.PAYMENT_REQUIRED)
+            const responseBody = response?.json()
+            expect(responseBody?.code).toBe(ErrorCode.FEATURE_DISABLED)
         })
     })
 })

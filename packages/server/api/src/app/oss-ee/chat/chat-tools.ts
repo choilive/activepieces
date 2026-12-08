@@ -9,6 +9,7 @@ import { resolvePermissionChecker } from '../../mcp/mcp-permissions'
 import { executeCodeActionRun, executePieceActionRun } from '../../mcp/tools/flow-run-utils'
 import { mcpUtils } from '../../mcp/tools/mcp-utils'
 import { pieceMetadataService } from '../../pieces/metadata/piece-metadata-service'
+import { projectService } from '../../project/project-service'
 import { tableService } from '../../tables/table/table.service'
 import { chatAgentSurfaceTools } from './chat-agent-surface-tools'
 import { chatFiles } from './chat-files'
@@ -125,7 +126,7 @@ async function discoverActionAuth({ platformId, userId, conversationId, pieceNam
     return { pickConnection: true, piece: normalized, displayName: piece.displayName, connections }
 }
 
-async function findConnectionOptions({ platformId, projects, pieceName, log }: { platformId: string, projects: Project[], pieceName: string, log: FastifyBaseLogger }): Promise<ConnectionOption[]> {
+async function findConnectionOptions({ platformId, projects, pieceName, externalIds, log }: { platformId: string, projects: Project[], pieceName: string, externalIds?: string[], log: FastifyBaseLogger }): Promise<ConnectionOption[]> {
     if (projects.length === 0) {
         return []
     }
@@ -139,7 +140,7 @@ async function findConnectionOptions({ platformId, projects, pieceName, log }: {
         displayName: undefined,
         status: undefined,
         limit: 200,
-        externalIds: undefined,
+        externalIds,
     })
     return page.data.flatMap((connection) => toConnectionOption({ connection, projects }))
 }
@@ -389,7 +390,15 @@ async function listConversationConnections({ platformId, userId, conversationId,
     return connections
 }
 
-export { executeCrossProjectTool, listConversationConnections }
+async function listPinnedConnection({ platformId, projectId, externalId, pieceName, log }: { platformId: string, projectId: string, externalId: string, pieceName: string, log: FastifyBaseLogger }): Promise<ConnectionOption[]> {
+    const project = await projectService(log).getOne(projectId)
+    if (isNil(project) || project.platformId !== platformId) {
+        return []
+    }
+    return findConnectionOptions({ platformId, projects: [project], pieceName: normalizePiece(pieceName), externalIds: [externalId], log })
+}
+
+export { executeCrossProjectTool, listConversationConnections, listPinnedConnection }
 
 type ToolScope = {
     platformId: string

@@ -2,6 +2,7 @@ import { isNil, Permission } from '@activepieces/core-utils'
 import { McpReachResponse, McpToolResult, Project, ProjectType } from '@activepieces/shared'
 import { FastifyBaseLogger } from 'fastify'
 import { projectMemberService } from '../oss-ee/project-members/project-members.service'
+import { editionRequiresRbac } from '../oss-ee/project-roles-rbac/rbac.service'
 import { projectService } from '../project/project-service'
 import { userService } from '../user/user-service'
 import { deny } from './mcp-permissions'
@@ -38,8 +39,13 @@ async function hasMcpAccessToProject({ platformId, userId, projectId, log }: Use
     if (isNil(project) || project.platformId !== platformId || !isVisibleToUser({ project, userId })) {
         return false
     }
-    const role = await projectMemberService(log).getRole({ userId, projectId })
-    return role?.permissions?.includes(Permission.READ_MCP) ?? false
+    if (editionRequiresRbac()) {
+        const role = await projectMemberService(log).getRole({ userId, projectId })
+        return role?.permissions?.includes(Permission.READ_MCP) ?? false
+    }
+    const isPrivileged = await isUserPrivileged({ userId, log })
+    const projects = await listProjectsForUser({ platformId, userId, isPrivileged, log })
+    return projects.some((accessibleProject) => accessibleProject.id === projectId)
 }
 
 function noMcpReachResult(toolTitle: string): McpToolResult {
@@ -57,12 +63,13 @@ async function listProjectsForUser({ platformId, userId, isPrivileged, log }: Us
     const allProjects = await projectService(log).getAllForUser({ platformId, userId, isPrivileged })
     const projects = allProjects.filter((project) => isVisibleToUser({ project, userId }))
 
-    if (isPrivileged || projects.length === 0) {
+    if (!editionRequiresRbac() || isPrivileged || projects.length === 0) {
         return projects
     }
 
-    const roles = await Promise.all(projects.map((project) => projectMemberService(log).getRole({ userId, projectId: project.id })))
-    return projects.filter((_project, index) => roles[index]?.permissions?.includes(Permission.READ_MCP) ?? false)
+    const projectIdsGrantingMcp = new Set(await projectMemberService(log).listProjectIdsWithPermission({ userId, platformId, permission: Permission.READ_MCP }))
+
+    return projects.filter((project) => project.ownerId === userId || projectIdsGrantingMcp.has(project.id))
 }
 
 function isVisibleToUser({ project, userId }: { project: Project, userId: string }): boolean {

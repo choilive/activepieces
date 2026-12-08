@@ -1,6 +1,6 @@
 import { ActivepiecesError, ErrorCode, isNil, PlatformId, ProjectId, SeekPage, spreadIfDefined, UserId } from '@activepieces/core-utils'
 import { apDayjs } from '@activepieces/server-utils'
-import { CreatePlatformProjectRequest, FlowStatus, PlatformRole, ProjectPlan, ProjectType, ProjectWithLimits, ProjectWithLimitsWithPlatform, UpdateProjectPlatformRequest, User, UserStatus } from '@activepieces/shared'
+import { ApEdition, CreatePlatformProjectRequest, FlowStatus, PlatformRole, ProjectPlan, ProjectType, ProjectWithLimits, ProjectWithLimitsWithPlatform, UpdateProjectPlatformRequest, User, UserStatus } from '@activepieces/shared'
 import { FastifyBaseLogger } from 'fastify'
 import { Brackets, SelectQueryBuilder } from 'typeorm'
 import { repoFactory } from '../../core/db/repo-factory'
@@ -8,6 +8,7 @@ import { transaction } from '../../core/db/transaction'
 import { buildPaginator } from '../../helper/pagination/build-paginator'
 import { paginationHelper } from '../../helper/pagination/pagination-utils'
 import { Order } from '../../helper/pagination/paginator'
+import { system } from '../../helper/system/system'
 import { SystemJobName } from '../../helper/system-jobs/common'
 import { systemJobsSchedule } from '../../helper/system-jobs/system-job'
 import { platformService } from '../../platform/platform.service'
@@ -50,7 +51,7 @@ export const platformProjectsUsersService = (log: FastifyBaseLogger) => ({
 
     async listForIdentity({ identityId }: { identityId: string }): Promise<ProjectWithLimitsWithPlatform[]> {
         const memberships = await platformService(log).listPlatformMembershipsForIdentity({ identityId })
-        const platforms = memberships.filter((membership) => membership.hasProjects).map((membership) => membership.platform)
+        const platforms = memberships.map((membership) => membership.platform)
         const entries = await Promise.all(platforms.map(async (platform) => {
             const user = await userService(log).getOneByIdentityAndPlatform({ identityId, platformId: platform.id })
             if (isNil(user)) {
@@ -125,9 +126,13 @@ export const platformProjectsUsersService = (log: FastifyBaseLogger) => ({
             ...spreadIfDefined('notifyFlowOwnerOnFailure', request.notifyFlowOwnerOnFailure),
             ...spreadIfDefined('metadata', request.metadata),
             ...spreadIfDefined('sensitive', request.sensitive),
-            ...spreadIfDefined('isDefault', request.isDefault),
+        }
+        const isDefault = isPrivileged ? request.isDefault : undefined
+        if (isDefault === true) {
+            await assertDefaultProjectsAvailable({ log, platformId })
         }
         const privileged = isPrivileged ? {
+            ...spreadIfDefined('isDefault', isDefault),
             ...spreadIfDefined('externalId', request.externalId),
             ...(request.executionDataRetentionDays !== undefined ? { executionDataRetentionDays: request.executionDataRetentionDays } : {}),
         } : {}
@@ -154,12 +159,25 @@ export const platformProjectsUsersService = (log: FastifyBaseLogger) => ({
         return this.getOneOrThrow({ id, platformId })
     },
 
-    async markForDeletion({ id, platformId }: { id: ProjectId, platformId: PlatformId }): Promise<void> {
+    async markForDeletion({ id, platformId, refuseDefault }: { id: ProjectId, platformId: PlatformId, refuseDefault?: boolean }): Promise<void> {
         const project = await projectRepo().findOneBy({ id, platformId })
         if (isNil(project)) {
             throw notFound(id)
         }
-        await projectRepo().softDelete({ id, platformId })
+        const protectDefault = refuseDefault === true && await defaultProjectsAvailable({ log, platformId })
+        // The isDefault condition is part of the delete itself so a concurrent "make default" cannot slip between check and delete.
+        const deleted = await projectRepo().createQueryBuilder()
+            .softDelete()
+            .where(protectDefault ? { id, platformId, isDefault: false } : { id, platformId })
+            .returning('id')
+            .execute()
+        const rowsDeleted = Array.isArray(deleted.raw) ? deleted.raw.length : 0
+        if (protectDefault && rowsDeleted === 0) {
+            throw new ActivepiecesError({
+                code: ErrorCode.VALIDATION,
+                params: { message: 'A default project cannot be deleted from the app. Remove it from the defaults first.' },
+            })
+        }
         await scheduleHardDelete({ log, projectId: id, platformId })
     },
 
@@ -182,6 +200,23 @@ export const platformProjectsUsersService = (log: FastifyBaseLogger) => ({
         return countEnabledFlowsForProject({ projectId })
     },
 })
+
+async function defaultProjectsAvailable({ log, platformId }: { log: FastifyBaseLogger, platformId: PlatformId }): Promise<boolean> {
+    if (system.getEdition() === ApEdition.COMMUNITY) {
+        return true
+    }
+    const { plan } = await platformService(log).getOneWithPlanOrThrow(platformId)
+    return plan.projectRolesEnabled
+}
+
+async function assertDefaultProjectsAvailable({ log, platformId }: { log: FastifyBaseLogger, platformId: PlatformId }): Promise<void> {
+    if (!await defaultProjectsAvailable({ log, platformId })) {
+        throw new ActivepiecesError({
+            code: ErrorCode.FEATURE_DISABLED,
+            params: { message: 'Default projects need project roles, which are not enabled for this platform' },
+        })
+    }
+}
 
 // fk_agent_owner_id has no ON DELETE action, so agents must move to another owner before the user row goes.
 async function reassignAgentsOwnedBy({ log, userId, platformId }: { log: FastifyBaseLogger, userId: UserId, platformId: PlatformId }): Promise<void> {
@@ -312,8 +347,15 @@ async function countEnabledFlowsForProject({ projectId }: { projectId: ProjectId
     return counts.get(projectId)?.active ?? 0
 }
 
-async function assertCanCreateTeamProject({ platformId, plan }: { platformId: PlatformId, plan: { projectsLimit?: number | null } }): Promise<void> {
-    // billedTeamProjectsLimit is billing-only and not enforced.
+async function assertCanCreateTeamProject({ platformId, plan }: { platformId: PlatformId, plan: { projectsLimit?: number | null, billedTeamProjectsLimit?: number | null } }): Promise<void> {
+    const teamLimit = plan.billedTeamProjectsLimit
+    // 0 is the unlimited default of rows created without billing.
+    if (!isNil(teamLimit) && teamLimit > 0 && await projectRepo().countBy({ platformId, type: ProjectType.TEAM }) >= teamLimit) {
+        throw new ActivepiecesError({
+            code: ErrorCode.FEATURE_DISABLED,
+            params: { message: `Maximum limit of ${teamLimit} team project(s) reached for this plan` },
+        })
+    }
     if (!isNil(plan.projectsLimit)) {
         const total = await projectRepo().countBy({ platformId })
         if (total >= plan.projectsLimit) {

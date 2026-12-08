@@ -1,7 +1,7 @@
 import { ActivepiecesError, ErrorCode, isNil, Permission, tryCatch } from '@activepieces/core-utils'
 import { McpToolDefinition, McpToolResult, ProjectRole } from '@activepieces/shared'
 import { FastifyBaseLogger } from 'fastify'
-import { getPrincipalRoleOrThrow } from '../oss-ee/project-roles-rbac/rbac.service'
+import { editionRequiresRbac, getPrincipalRoleOrThrow } from '../oss-ee/project-roles-rbac/rbac.service'
 
 export async function resolvePermissionChecker({ userId, projectId, log }: ResolveCheckerParams): Promise<PermissionChecker> {
     return buildPermissionChecker({ userId, projectId, log })
@@ -19,6 +19,11 @@ export const ALLOW_ALL: PermissionChecker = {
 async function buildPermissionChecker({ userId, projectId, log, requiredPermission }: ResolveCheckerParams & {
     requiredPermission?: Permission
 }): Promise<PermissionChecker> {
+    // Only the external MCP surface skips roles on Community; in-app chat keeps enforcing them.
+    if (!editionRequiresRbac() && !isNil(requiredPermission)) {
+        return ALLOW_ALL
+    }
+
     const role = await resolveProjectRole({ userId, projectId, log })
 
     if (isNil(role)) {

@@ -1,6 +1,6 @@
 import { createLanguageModel } from '@activepieces/ai-providers'
 import { ActivepiecesError, apId, ErrorCode, isNil, tryCatch, tryCatchSync } from '@activepieces/core-utils'
-import { GetAgentMemoryResponse, UpdateAgentMemoryRequest } from '@activepieces/shared'
+import { AgentRunSource, GetAgentMemoryResponse, UpdateAgentMemoryRequest } from '@activepieces/shared'
 import { generateText } from 'ai'
 import { FastifyBaseLogger } from 'fastify'
 import { IsNull } from 'typeorm'
@@ -12,6 +12,7 @@ import { chatDb } from './chat-db'
 import { chatModels } from './chat-models'
 import { chatPrompt } from './chat-prompt'
 import { userMemoryEntity } from './chat.entities'
+import { chatService } from './chat.service'
 
 const MAX_MEMORIES = 200
 const MAX_MEMORY_LENGTH = 1000
@@ -73,6 +74,10 @@ async function remember({ platformId, userId, memory, log }: Scope & { memory: s
 }
 
 async function isImportNudgeEligible({ platformId, userId }: Scope): Promise<boolean> {
+    const chatCount = await chatService.conversationRepo().countBy({ platformId, userId, source: AgentRunSource.CHAT })
+    if (chatCount !== 1) {
+        return false
+    }
     const row = await memoryRepo().findOneBy({ platformId, userId })
     if (isNil(row)) {
         return true
@@ -81,6 +86,9 @@ async function isImportNudgeEligible({ platformId, userId }: Scope): Promise<boo
 }
 
 async function claimImportNudge({ platformId, userId }: Scope): Promise<boolean> {
+    if (!await isImportNudgeEligible({ platformId, userId })) {
+        return false
+    }
     await memoryRepo().createQueryBuilder().insert().values({ id: apId(), platformId, userId, instructions: null, memories: [] }).orIgnore().execute()
     const claimed = await chatDb.updateAndCount({ repo: memoryRepo(), where: { platformId, userId, importNudgeShownAt: IsNull() }, set: { importNudgeShownAt: new Date().toISOString() } })
     return claimed === 1

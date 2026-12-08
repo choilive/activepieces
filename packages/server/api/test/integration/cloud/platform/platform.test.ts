@@ -579,7 +579,35 @@ describe('Platform API', () => {
             // assert
             expect(response?.statusCode).toBe(StatusCodes.OK)
 
-            expect(Object.keys(responseBody).length).toBe(22)
+            expect(Object.keys(responseBody).sort()).toStrictEqual([
+                'allowedAuthDomains',
+                'allowedEmbedOrigins',
+                'auditLogRetentionDays',
+                'autoCreatePersonalProjects',
+                'billingEnforced',
+                'cloudAuthEnabled',
+                'created',
+                'defaultProjectIds',
+                'emailAuthEnabled',
+                'enforceAllowedAuthDomains',
+                'favIconUrl',
+                'federatedAuthProviders',
+                'fullLogoUrl',
+                'googleAuthEnabled',
+                'id',
+                'logoIconUrl',
+                'name',
+                'ownerId',
+                'pieceSelectorConfig',
+                'pinnedPieces',
+                'plan',
+                'primaryColor',
+                'ssoDomain',
+                'ssoDomainVerification',
+                'themeColors',
+                'updated',
+                'usage',
+            ])
             expect(responseBody.id).toBe(mockPlatform.id)
             expect(responseBody.ownerId).toBe(mockOwner.id)
             expect(responseBody.name).toBe(mockPlatform.name)
@@ -696,6 +724,48 @@ describe('Platform API', () => {
     describe('delete platform endpoint', () => {
         const isCloud = system.getEdition() === ApEdition.CLOUD
 
+        it('deletes a platform by id', async () => {
+            if (!isCloud) return
+            // arrange
+            const firstAccount = await mockAndSaveBasicSetup( {
+                plan: {
+                    plan: PlanName.FREE,
+                },
+            })
+            const secondAccount = await mockAndSaveBasicSetup(
+                {
+                    plan: {
+                        plan: PlanName.FREE,
+                    },
+                },
+            )
+
+            const ownerSolution = await createMockSolutionAndSave({ projectId: firstAccount.mockProject.id, platformId: firstAccount.mockPlatform.id, userId: firstAccount.mockOwner.id })
+
+            const secondSolution = await createMockSolutionAndSave({ projectId: secondAccount.mockProject.id, platformId: secondAccount.mockPlatform.id, userId: secondAccount.mockOwner.id })
+
+            const testToken = await generateMockToken({
+                type: PrincipalType.USER,
+                id: firstAccount.mockOwner.id,
+                platform: { id: firstAccount.mockPlatform.id },
+            })
+            // act
+            const response = await app?.inject({
+                method: 'DELETE',
+                url: `/api/v1/platforms/${firstAccount.mockPlatform.id}`,
+                headers: {
+                    authorization: `Bearer ${testToken}`,
+                },
+            })
+
+            // assert
+            expect(response?.statusCode).toBe(StatusCodes.NO_CONTENT)
+            await waitForDeletionJobs(deletionJobIds(firstAccount.mockPlatform.id))
+            const secondSolutionExists = await checkIfSolutionExistsInDb(secondSolution)
+            expect(secondSolutionExists).toBe(true)
+            const ownerSolutionExists = await checkIfSolutionExistsInDb(ownerSolution)
+            expect(ownerSolutionExists).toBe(false)
+        }),
         it('fails if platform is not eligible for deletion', async () => {
             if (!isCloud) return
             // arrange
@@ -755,6 +825,222 @@ describe('Platform API', () => {
 
             // assert
             expect(response?.statusCode).toBe(StatusCodes.FORBIDDEN)
+        }),
+        it('cuts off every member, flow and api key before the purge runs', async () => {
+            if (!isCloud) return
+            // arrange
+            const account = await mockAndSaveBasicSetup({
+                plan: { plan: PlanName.FREE },
+            })
+            const secondMember = createMockUser({
+                platformId: account.mockPlatform.id,
+                platformRole: PlatformRole.ADMIN,
+            })
+            await db.save('user_identity', createMockUserIdentity({ id: secondMember.identityId }))
+            await db.save('user', secondMember)
+
+            const apiKey = createMockApiKey({ platformId: account.mockPlatform.id })
+            await db.save('api_key', apiKey)
+
+            const flowVersionId = apId()
+            const enabledFlow = createMockFlow({
+                projectId: account.mockProject.id,
+                status: FlowStatus.ENABLED,
+                publishedVersionId: null,
+                operationStatus: FlowOperationStatus.NONE,
+            })
+            await databaseConnection().getRepository('flow').save([enabledFlow])
+            await databaseConnection().getRepository('flow_version').save([createMockFlowVersion({
+                id: flowVersionId,
+                flowId: enabledFlow.id,
+            })])
+            await databaseConnection().getRepository('flow').update(enabledFlow.id, { publishedVersionId: flowVersionId })
+
+            const testToken = await generateMockToken({
+                type: PrincipalType.USER,
+                id: account.mockOwner.id,
+                platform: { id: account.mockPlatform.id },
+            })
+
+            // act
+            const response = await app?.inject({
+                method: 'DELETE',
+                url: `/api/v1/platforms/${account.mockPlatform.id}`,
+                headers: { authorization: `Bearer ${testToken}` },
+            })
+
+            // assert — everything below is true before the delayed purge job runs
+            expect(response?.statusCode).toBe(StatusCodes.NO_CONTENT)
+
+            const owner = await db.findOneBy<User>('user', { id: account.mockOwner.id })
+            expect(owner?.status).toBe(UserStatus.INACTIVE)
+
+            const otherMember = await db.findOneBy<User>('user', { id: secondMember.id })
+            expect(otherMember?.status).toBe(UserStatus.INACTIVE)
+
+            const savedFlow = await db.findOneBy<Flow>('flow', { id: enabledFlow.id })
+            expect(savedFlow?.status).toBe(FlowStatus.DISABLED)
+
+            const savedApiKey = await db.findOneBy('api_key', { id: apiKey.id })
+            expect(savedApiKey).toBeNull()
+
+            const platform = await db.findOneBy('platform', { id: account.mockPlatform.id })
+            expect(platform).not.toBeNull()
+        }),
+
+        it('deletes platform, project, user, and connections atomically', async () => {
+            if (!isCloud) return
+
+            const account = await mockAndSaveBasicSetup({
+                plan: { plan: PlanName.FREE },
+            })
+
+            const connection = createMockConnection(
+                { projectIds: [account.mockProject.id], platformId: account.mockPlatform.id },
+                account.mockOwner.id,
+            )
+            await databaseConnection().getRepository('app_connection').save([connection])
+
+            const testToken = await generateMockToken({
+                type: PrincipalType.USER,
+                id: account.mockOwner.id,
+                platform: { id: account.mockPlatform.id },
+            })
+
+            const response = await app?.inject({
+                method: 'DELETE',
+                url: `/api/v1/platforms/${account.mockPlatform.id}`,
+                headers: { authorization: `Bearer ${testToken}` },
+            })
+
+            expect(response?.statusCode).toBe(StatusCodes.NO_CONTENT)
+            await waitForDeletionJobs(deletionJobIds(account.mockPlatform.id))
+
+            const platform = await db.findOneBy('platform', { id: account.mockPlatform.id })
+            expect(platform).toBeNull()
+
+            const project = await db.findOneBy('project', { id: account.mockProject.id })
+            expect(project).toBeNull()
+
+            const user = await db.findOneBy('user', { id: account.mockOwner.id })
+            expect(user).toBeNull()
+
+            const savedConnection = await db.findOneBy('app_connection', { id: connection.id })
+            expect(savedConnection).toBeNull()
+
+            const identity = await db.findOneBy('user_identity', { id: account.mockUserIdentity.id })
+            expect(identity).toBeNull()
+        }),
+
+        it('deletes enabled flows and their related data', async () => {
+            if (!isCloud) return
+
+            const account = await mockAndSaveBasicSetup({
+                plan: { plan: PlanName.FREE },
+            })
+
+            const flowVersionId = apId()
+            const enabledFlow = createMockFlow({
+                projectId: account.mockProject.id,
+                status: FlowStatus.ENABLED,
+                publishedVersionId: null,
+                operationStatus: FlowOperationStatus.NONE,
+            })
+            const flowVersion = createMockFlowVersion({
+                id: flowVersionId,
+                flowId: enabledFlow.id,
+            })
+            const flowRun = createMockFlowRun({
+                projectId: account.mockProject.id,
+                flowId: enabledFlow.id,
+                flowVersionId: flowVersion.id,
+            })
+
+            await databaseConnection().getRepository('flow').save([enabledFlow])
+            await databaseConnection().getRepository('flow_version').save([flowVersion])
+            await databaseConnection().getRepository('flow').update(enabledFlow.id, { publishedVersionId: flowVersionId })
+            await databaseConnection().getRepository('flow_run').save([flowRun])
+
+            const disabledFlow = createMockFlow({
+                projectId: account.mockProject.id,
+                status: FlowStatus.DISABLED,
+                operationStatus: FlowOperationStatus.NONE,
+            })
+            const disabledFlowVersion = createMockFlowVersion({ flowId: disabledFlow.id })
+            await databaseConnection().getRepository('flow').save([disabledFlow])
+            await databaseConnection().getRepository('flow_version').save([disabledFlowVersion])
+
+            const testToken = await generateMockToken({
+                type: PrincipalType.USER,
+                id: account.mockOwner.id,
+                platform: { id: account.mockPlatform.id },
+            })
+
+            const response = await app?.inject({
+                method: 'DELETE',
+                url: `/api/v1/platforms/${account.mockPlatform.id}`,
+                headers: { authorization: `Bearer ${testToken}` },
+            })
+
+            expect(response?.statusCode).toBe(StatusCodes.NO_CONTENT)
+            await waitForDeletionJobs(deletionJobIds(account.mockPlatform.id))
+
+            const savedEnabledFlow = await db.findOneBy('flow', { id: enabledFlow.id })
+            expect(savedEnabledFlow).toBeNull()
+
+            const savedDisabledFlow = await db.findOneBy('flow', { id: disabledFlow.id })
+            expect(savedDisabledFlow).toBeNull()
+
+            const savedFlowVersion = await db.findOneBy('flow_version', { id: flowVersion.id })
+            expect(savedFlowVersion).toBeNull()
+
+            const savedFlowRun = await db.findOneBy('flow_run', { id: flowRun.id })
+            expect(savedFlowRun).toBeNull()
+
+            const platform = await db.findOneBy('platform', { id: account.mockPlatform.id })
+            expect(platform).toBeNull()
+
+            const project = await db.findOneBy('project', { id: account.mockProject.id })
+            expect(project).toBeNull()
+        }),
+
+        it('doesn\'t delete user identity if it has other users', async () => {
+            if (!isCloud) return
+            // arrange
+            const firstAccount = await mockAndSaveBasicSetup( {
+                plan: {
+                    plan: PlanName.FREE,
+                },
+            })
+            const secondPlatform = await mockAndSaveBasicSetup( {
+                plan: {
+                    plan: PlanName.FREE,
+                },
+            })
+            const secondUser = createMockUser({
+                platformId: secondPlatform.mockPlatform.id,
+                platformRole: PlatformRole.ADMIN,
+                identityId: firstAccount.mockUserIdentity.id,
+            })
+            await db.save('user', secondUser)
+            const testToken = await generateMockToken({
+                type: PrincipalType.USER,
+                id: firstAccount.mockOwner.id,
+                platform: { id: firstAccount.mockPlatform.id },
+            })
+            // act
+            const response = await app?.inject({
+                method: 'DELETE',
+                url: `/api/v1/platforms/${firstAccount.mockPlatform.id}`,
+                headers: {
+                    authorization: `Bearer ${testToken}`,
+                },
+            })
+            // assert
+            expect(response?.statusCode).toBe(StatusCodes.NO_CONTENT)
+            await waitForDeletionJobs(deletionJobIds(firstAccount.mockPlatform.id))
+            const userIdentityExists = await db.findOneBy('user_identity', { id: firstAccount.mockUserIdentity.id })
+            expect(userIdentityExists).not.toBeNull()
         })
     })
     describe('get platform endpoint', () => {

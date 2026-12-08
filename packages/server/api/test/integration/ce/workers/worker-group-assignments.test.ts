@@ -19,8 +19,7 @@ afterAll(async () => {
     await teardownTestEnvironment()
 })
 
-// Skipped: worker groups are a licensed-only feature; the CE worker-group hook reports disabled (see oss-ee/specs/concurrency-pools.md).
-describe.skip('worker group assignments', () => {
+describe('worker group assignments', () => {
     it('never shows or moves another platform\'s projects and flows', async () => {
         const mine = await createTestContext(app, { plan: { workerGroupsEnabled: true } })
         const theirs = await createTestContext(app, { plan: { workerGroupsEnabled: true } })

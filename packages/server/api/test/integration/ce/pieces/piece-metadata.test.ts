@@ -333,10 +333,11 @@ describe('Piece Metadata CE API', () => {
     describe('project scoping', () => {
         it('does not scope the projectId query param, since piece sets are inert on CE', async () => {
             const ctx = await createTestContext(app!)
+            const member = await createMemberContext(app!, ctx, { projectRole: DefaultProjectRole.VIEWER })
             const otherProject = createMockProject({ ownerId: ctx.user.id, platformId: ctx.platform.id })
             await db.save('project', otherProject)
 
-            const response = await ctx.get(`/v1/pieces?projectId=${otherProject.id}`)
+            const response = await member.get(`/v1/pieces?projectId=${otherProject.id}`)
 
             expect(response?.statusCode).toBe(StatusCodes.OK)
         })

@@ -410,9 +410,14 @@ export const aiProviderService = (log: FastifyBaseLogger) => ({
         const aiProvider = await resolveRowForScope({ platformId, provider, scope, configId })
         this.assertKeyAllowsModel({ key: aiProvider, modelId })
     },
-    // CE has no plans: bringing your own AI keys is always allowed.
-    async assertAiProvidersPlan(_platformId: PlatformId): Promise<void> {
-        return undefined
+    async assertAiProvidersPlan(platformId: PlatformId): Promise<void> {
+        const platform = await platformService(log).getOneWithPlanOrThrow(platformId)
+        if (!platform.plan.aiProvidersEnabled) {
+            throw new ActivepiecesError({
+                code: ErrorCode.FEATURE_DISABLED,
+                params: { message: 'AI providers are not included in your plan' },
+            })
+        }
     },
     assertKeyAllowsModel({ key, modelId }: { key: Pick<AIProviderSchema, 'modelScope' | 'modelIds'>, modelId: string }): void {
         if (!aiKeyScope.scopeAllows({ modelScope: key.modelScope, modelIds: key.modelIds, modelId })) {

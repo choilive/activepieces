@@ -101,7 +101,7 @@ async function waitForReconcileToSettle(timeoutMs = 60_000): Promise<void> {
     const deadline = Date.now() + timeoutMs
     let idleStreak = 0
     while (Date.now() < deadline) {
-        const failedJobs = (await systemJobsQueue.getJobs(['failed'], 0, 50)).filter((j) => j.name === SystemJobName.TOOL_SEARCH_REINDEX)
+        const failedJobs = await systemJobsQueue.getJobs(['failed'], 0, 5)
         if (failedJobs.length > 0) {
             throw new Error(`reindex job failed — ${JSON.stringify(failedJobs.map((j) => j.failedReason))}`)
         }

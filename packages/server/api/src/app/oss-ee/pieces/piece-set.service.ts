@@ -1,11 +1,12 @@
 import { ActivepiecesError, apId, ErrorCode, isNil, PlatformId, ProjectId, SeekPage, tryCatch } from '@activepieces/core-utils'
-import { CreatePieceSetRequestBody, PieceSet, Project, UpdatePieceSetRequestBody } from '@activepieces/shared'
+import { CreatePieceSetRequestBody, FlowVersion, PieceSet, Project, RequiredActionsCheckResult, requiredActionsUtil, UpdatePieceSetRequestBody } from '@activepieces/shared'
 import { FastifyBaseLogger } from 'fastify'
 import { EntityManager, In, QueryFailedError } from 'typeorm'
 import { repoFactory } from '../../core/db/repo-factory'
 import { distributedLock } from '../../database/redis-connections'
 import { buildPaginator } from '../../helper/pagination/build-paginator'
 import { paginationHelper } from '../../helper/pagination/pagination-utils'
+import { pieceMetadataService } from '../../pieces/metadata/piece-metadata-service'
 import { platformService } from '../../platform/platform.service'
 import { ProjectEntity } from '../../project/project-entity'
 import { pieceSetConfig } from './piece-set-config'
@@ -18,7 +19,7 @@ const DEFAULT_KEY = 'default'
 const POSTGRES_UNIQUE_VIOLATION = '23505'
 
 export const pieceSetService = (log: FastifyBaseLogger) => ({
-    async list({ platformId, cursor, limit }: ListParams): Promise<SeekPage<PieceSet>> {
+    async list({ platformId, cursor, limit, name }: ListParams): Promise<SeekPage<PieceSet>> {
         const decodedCursor = paginationHelper.decodeCursor(cursor ?? null)
         const paginator = buildPaginator({
             entity: pieceSetEntity,
@@ -30,6 +31,9 @@ export const pieceSetService = (log: FastifyBaseLogger) => ({
             },
         })
         const queryBuilder = pieceSetRepo().createQueryBuilder('piece_set').where({ platformId })
+        if (!isNil(name) && name !== '') {
+            queryBuilder.andWhere('piece_set.name ILIKE :pattern', { pattern: `%${name.replaceAll('\\', '\\\\')}%` })
+        }
         const { data, cursor: nextCursor } = await paginator.paginate(queryBuilder)
         return paginationHelper.createPage<PieceSet>(data, nextCursor)
     },
@@ -57,6 +61,13 @@ export const pieceSetService = (log: FastifyBaseLogger) => ({
     async update({ id, platformId, request }: { id: string, platformId: PlatformId, request: UpdatePieceSetRequestBody }): Promise<PieceSet> {
         const current = await this.getOneOrThrow({ id, platformId })
         const name = request.name ?? current.name
+        const excluded = requiredActionsUtil.findExcludedRequiredActions({
+            config: pieceSetConfig.applyUpdate({ current: current.config, request: { ...request, requiredActions: undefined } }),
+            requiredActions: request.requiredActions?.actions ?? {},
+        })
+        if (Object.keys(excluded).length > 0) {
+            throw validationError(requiredActionsUtil.buildExcludedRequiredActionsErrorMessage(excluded))
+        }
         const { data, error } = await tryCatch(() => pieceSetRepo().update({ id, platformId }, {
             name,
             key: request.key === '' ? generateKey({ name }) : request.key ?? current.key,
@@ -111,6 +122,44 @@ export const pieceSetService = (log: FastifyBaseLogger) => ({
         }
         const defaultSet = await this.getOrCreateDefault({ platformId })
         await projectRepo().update({ id: projectId, platformId, pieceSetId: id }, { pieceSetId: defaultSet.id })
+    },
+
+    async getForProject({ projectId, platformId }: { projectId: ProjectId, platformId: PlatformId }): Promise<PieceSet> {
+        const project = await projectRepo().findOneBy({ id: projectId, platformId })
+        if (!isNil(project?.pieceSetId)) {
+            const assigned = await this.findById({ id: project.pieceSetId, platformId })
+            if (!isNil(assigned)) {
+                return assigned
+            }
+        }
+        return this.getOrCreateDefault({ platformId })
+    },
+
+    async findMissingRequiredActions({ projectId, platformId, flowVersion }: { projectId: ProjectId, platformId: PlatformId, flowVersion: FlowVersion }): Promise<RequiredActionsCheckResult | null> {
+        const platform = await platformService(log).getOneWithPlanOrThrow(platformId)
+        if (!platform.plan.managePiecesEnabled) {
+            return null
+        }
+        const { config } = await this.getForProject({ projectId, platformId })
+        const pieceNames = Object.keys(config.requiredActions.actions)
+        if (pieceNames.length === 0) {
+            return null
+        }
+        const entries = await Promise.all(pieceNames.map(async (pieceName) => {
+            const piece = await pieceMetadataService(log).get({ name: pieceName, platformId })
+            const actionNames = config.requiredActions.actions[pieceName] ?? []
+            const existence = Object.fromEntries(actionNames.map((actionName) => {
+                const action = piece?.actions[actionName]
+                return [actionName, !isNil(action) && action.audience !== 'ai']
+            }))
+            return [pieceName, existence] as const
+        }))
+        const result = requiredActionsUtil.checkRequiredActionsExistInFlowVersion({
+            requiredActions: config.requiredActions,
+            flowVersion,
+            actionExists: Object.fromEntries(entries),
+        })
+        return result.passed ? null : result
     },
 
     async getOrCreateDefault({ platformId }: { platformId: PlatformId }): Promise<PieceSet> {
@@ -209,6 +258,7 @@ type ListParams = {
     platformId: PlatformId
     cursor?: string
     limit: number
+    name?: string
 }
 
 type InsertParams = {

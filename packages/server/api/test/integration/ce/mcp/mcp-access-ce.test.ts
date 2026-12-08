@@ -44,8 +44,7 @@ function call({ mcpClient, name, args }: { mcpClient: McpClient, name: string, a
     return mcpClientHelpers.callTool({ app, mcpClient, name, args })
 }
 
-// Skipped: the clean-room fork enforces project-role RBAC (incl. READ_MCP) in CE too; see oss-ee/project-roles-rbac/mcp-rbac.test.ts.
-describe.skip('MCP access on community edition', () => {
+describe('MCP access on community edition', () => {
     it('keeps a project accessible although the role lacks READ_MCP, because community edition has no RBAC', async () => {
         const ctx = await createTestContext(app)
         const member = await createCustomRoleMember({ ctx, permissions: [Permission.READ_FLOW] })

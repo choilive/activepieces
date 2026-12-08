@@ -16,6 +16,10 @@ export const embedSubdomainService = (log: FastifyBaseLogger): EmbedSubdomainSer
         return embedSubdomainRepo().findOneBy({ hostname: normalizeHostname(hostname) })
     },
 
+    async getActiveForPlatform({ platformId }: { platformId: PlatformId }): Promise<EmbedSubdomain | null> {
+        return embedSubdomainRepo().findOneBy({ platformId, status: EmbedSubdomainStatus.ACTIVE })
+    },
+
     async getForPlatform({ platformId }: { platformId: PlatformId }): Promise<EmbedSubdomain | null> {
         const record = await embedSubdomainRepo().findOneBy({ platformId })
         if (isNil(record)) {
@@ -130,6 +134,7 @@ function invalidDomain(message: string): ActivepiecesError {
 
 export type EmbedSubdomainService = {
     getByHostname: (params: { hostname: string }) => Promise<EmbedSubdomain | null>
+    getActiveForPlatform: (params: { platformId: PlatformId }) => Promise<EmbedSubdomain | null>
     getForPlatform: (params: { platformId: PlatformId }) => Promise<EmbedSubdomain | null>
     upsert: (params: { platformId: PlatformId, hostname: string }) => Promise<EmbedSubdomain>
     addAllowedEmbedOrigins: (params: { platformId: PlatformId, origins: string[] }) => Promise<string[]>
