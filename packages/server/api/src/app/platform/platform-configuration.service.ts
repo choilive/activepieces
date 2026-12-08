@@ -39,12 +39,8 @@ export const platformConfigurationService = (log: FastifyBaseLogger) => ({
         })
     },
 
-    async isProductTelemetryEnabled({ platformId }: GetOrCreateParams): Promise<boolean> {
-        if (system.getEdition() === ApEdition.CLOUD) {
-            return true
-        }
-        const configuration = await this.getOrCreateForPlatform({ platformId })
-        return configuration.isProductTelemetryEnabled
+    async isProductTelemetryEnabled(_params: GetOrCreateParams): Promise<boolean> {
+        return false
     },
 
     async maxBarrierSignals({ platformId }: GetOrCreateParams): Promise<number> {

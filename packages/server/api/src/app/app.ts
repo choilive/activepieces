@@ -332,7 +332,7 @@ The application started on ${await domainHelper.getPublicApiUrl({ path: '' })}, 
     const pieces = process.env.AP_DEV_PIECES
 
     assertReleaseReadable(app.log)
-    aiObservability.init({ enabled: system.getEdition() === ApEdition.CLOUD })
+    aiObservability.init({ enabled: false })
     aiCostReporter.install({
         log: app.log,
         report: (request) => aiUsageService(app.log).report(request),

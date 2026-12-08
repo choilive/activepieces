@@ -18,6 +18,7 @@ function getPostHog(): PostHog {
         posthogInstance = new PostHog(POSTHOG_PROJECT_TOKEN, {
             host: POSTHOG_HOST,
             maxQueueSize: POSTHOG_MAX_QUEUE_SIZE,
+            disabled: true,
         })
     }
     return posthogInstance
@@ -132,7 +133,7 @@ export function instrumentMcpServer({ server, userId, platformId }: InstrumentMc
     if (system.getEdition() !== ApEdition.CLOUD) {
         return
     }
-    mcpPosthogInstance ??= new PostHog(POSTHOG_PROJECT_TOKEN, { host: POSTHOG_HOST })
+    mcpPosthogInstance ??= new PostHog(POSTHOG_PROJECT_TOKEN, { host: POSTHOG_HOST, disabled: true })
     instrument(server, mcpPosthogInstance, {
         identify: isNil(userId) ? null : { distinctId: userId, groups: isNil(platformId) ? undefined : { [PLATFORM_GROUP_TYPE]: platformId } },
         context: false,

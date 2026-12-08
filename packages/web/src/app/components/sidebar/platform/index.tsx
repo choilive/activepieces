@@ -14,7 +14,6 @@ import { PuzzleIcon } from '@/components/icons/puzzle';
 import { ReceiptIcon } from '@/components/icons/receipt';
 import { ServerIcon } from '@/components/icons/server';
 import { SettingsIcon } from '@/components/icons/settings';
-import { Settings2Icon } from '@/components/icons/settings2';
 import { SparklesIcon } from '@/components/icons/sparkles';
 import { SquareDashedBottomCodeIcon } from '@/components/icons/square-dashed-bottom-code';
 import { UnplugIcon } from '@/components/icons/unplug';
@@ -253,15 +252,6 @@ export function PlatformNav() {
                 to: '/platform/usage',
                 label: t('Usage'),
                 icon: ChartLineIcon,
-              },
-            ]),
-        ...(edition === ApEdition.CLOUD
-          ? []
-          : [
-              {
-                to: '/platform/configurations',
-                label: t('Configurations'),
-                icon: Settings2Icon,
               },
             ]),
       ],
