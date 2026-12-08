@@ -143,6 +143,7 @@ const SelectorTabsEditor = ({
   const { platform, refetch } = platformHooks.useCurrentPlatform();
   const plan = usePlanThatHasFeature('PIECES');
   const saveLockedOnCommunity =
+    lockedFeature.locked &&
     lockedFeature.actionWhenLocked === ActionWhenLocked.SWITCH_EDITION;
   const communityLockedReason = t('Contact sales to unlock the piece selector');
   const [tabs, setTabs] = useState<PieceSelectorTabConfig[]>(

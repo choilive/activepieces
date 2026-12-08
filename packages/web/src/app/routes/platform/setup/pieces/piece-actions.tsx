@@ -33,6 +33,7 @@ const PieceActions = ({ pieceName, isEnabled }: PieceActionsProps) => {
 
   const pinned = platform.pinnedPieces.includes(pieceName);
   const lockedOnCommunity =
+    lockedFeature.locked &&
     lockedFeature.actionWhenLocked === ActionWhenLocked.SWITCH_EDITION;
   const label = pinned ? t('Unpin this piece') : t('Pin this piece');
 
