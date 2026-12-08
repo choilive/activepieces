@@ -110,6 +110,10 @@ type ActivepiecesVendorInit = EventMessage<
     hideActiveUsers?: boolean;
     hideGlobalSearch?: boolean;
     formulasDocsUrl?: string;
+    hideConnectionsInBuilder?: boolean;
+    hideReplaceConnection?: boolean;
+    gtmContainerId?: string;
+    clarityProjectId?: string;
   }
 >;
 
