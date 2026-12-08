@@ -261,9 +261,6 @@ export const authenticationUtils = (log: FastifyBaseLogger) => ({
     },
     getSignInMethods({ platform }: GetSignInMethodsParams): SignInMethods {
         const edition = system.getEdition()
-        if (edition === ApEdition.COMMUNITY) {
-            return { email: true, google: false, sso: false }
-        }
         return {
             email: platform.emailAuthEnabled,
             google: isGoogleConfigured() && platform.googleAuthEnabled,

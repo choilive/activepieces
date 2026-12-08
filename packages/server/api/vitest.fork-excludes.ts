@@ -104,4 +104,6 @@ export const forkExcludedTests: string[] = [
     'test/integration/cloud/piece-metadata/piece-metadata.test.ts',
     // Upstream Community leaves the ai-tools routes unregistered; the fork registers them on every edition (see ce/ai-tools/ai-tool-config-registered.test.ts).
     'test/integration/ce/ai-tools/ai-tool-config-edition.test.ts',
+    // Upstream Community reports email-only sign-in; the fork enforces the email toggle and SSO in Community (see ce/oss-ee/sso/sign-in-methods-ce.test.ts).
+    'test/integration/ce/authentication/sign-in-methods.test.ts',
 ]

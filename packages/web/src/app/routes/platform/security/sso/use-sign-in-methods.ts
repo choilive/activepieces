@@ -16,7 +16,7 @@ export function useSignInMethods(
     flagsHooks.useFlag<ThirdPartyAuthnProvidersToShowMap>(
       ApFlagId.THIRD_PARTY_AUTH_PROVIDERS_TO_SHOW_MAP,
     );
-  const selfHosted = edition === ApEdition.ENTERPRISE;
+  const selfHosted = edition !== ApEdition.CLOUD;
   const cloud = edition === ApEdition.CLOUD;
   const verifiedDomain =
     platform.ssoDomainVerification?.status ===
@@ -27,8 +27,7 @@ export function useSignInMethods(
   const working: Record<SignInMethod, boolean> = {
     email: platform.emailAuthEnabled,
     google: Boolean(providers?.google),
-    saml:
-      !!platform.federatedAuthProviders?.saml && (selfHosted || domainVerified),
+    saml: !!platform.federatedAuthProviders?.saml && domainVerified,
   };
   return {
     selfHosted,
