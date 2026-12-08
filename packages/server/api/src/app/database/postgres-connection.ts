@@ -451,6 +451,7 @@ import { ClearAiUsageCopiedFromSharedCustomers1881000000000 } from './migration/
 import { AddCustomPiecesEnabledToPlatformPlan1882000000000 } from './migration/postgres/1882000000000-AddCustomPiecesEnabledToPlatformPlan'
 import { EnableCustomPiecesOnExistingPlans1883000000000 } from './migration/postgres/1883000000000-EnableCustomPiecesOnExistingPlans'
 import { EnableAllCapabilitiesOnExistingPlans1884000000000 } from './migration/postgres/1884000000000-EnableAllCapabilitiesOnExistingPlans'
+import { RemoveSeatAndProjectLimitsOnExistingPlans1885000000000 } from './migration/postgres/1885000000000-RemoveSeatAndProjectLimitsOnExistingPlans'
 import { AddAgentConversationProviderConfigIdIndex1869000000000 } from './migration/postgres/background/1869000000000-AddAgentConversationProviderConfigIdIndex'
 import { ReshapeFlowRunListIndexesForBarrierChildren1871000000000 } from './migration/postgres/background/1871000000000-ReshapeFlowRunListIndexesForBarrierChildren'
 import { BackfillPieceTranslation1874000000000 } from './migration/postgres/background/1874000000000-BackfillPieceTranslation'
@@ -969,6 +970,7 @@ export const getMigrations = (): (new () => Migration)[] => {
         AddCustomPiecesEnabledToPlatformPlan1882000000000,
         EnableCustomPiecesOnExistingPlans1883000000000,
         EnableAllCapabilitiesOnExistingPlans1884000000000,
+        RemoveSeatAndProjectLimitsOnExistingPlans1885000000000,
     ]
     return migrations
 }
